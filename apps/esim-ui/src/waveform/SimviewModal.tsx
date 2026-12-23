@@ -1,0 +1,834 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  EngineClient,
+  FftSpectrum,
+  SerialLogEntry,
+  SignalMetrics,
+  WaveformBinaryChunk,
+} from "../bridge/engine_client";
+import type { CadTheme, SimviewMode } from "../state/ui_store";
+import { downloadBinaryFile, downloadTextFile } from "../io/file_manager";
+import { parseEngValue } from "../types/schema";
+import { CurvesDialog } from "./CurvesDialog";
+import { SerialMonitor } from "./SerialMonitor";
+import {
+  drawSimviewPlot,
+  exportSimviewSvg,
+  PLOT_PAD_L,
+  PLOT_PAD_R,
+} from "./plot_renderer";
+import {
+  addSimviewScreen,
+  createDefaultFftSettings,
+  createInitialScreens,
+  getSignalStyle,
+  removeSimviewScreen,
+  setScreenSignals,
+  setScreenYAxis,
+  type FftViewSettings,
+  type SimviewScreen,
+  type ZoomRange,
+} from "./simview_store";
+
+interface SimviewModalProps {
+  engine: EngineClient;
+  runId: string;
+  fileName: string;
+  tStop: number;
+  signals: string[];
+  serialLogs?: SerialLogEntry[];
+  chunks: Record<string, WaveformBinaryChunk>;
+  metrics: Record<string, SignalMetrics>;
+  theme: CadTheme;
+  mode: SimviewMode;
+  minimized: boolean;
+  onToggleMinimize: () => void;
+  onChangeMode: (mode: SimviewMode) => void;
+  onExportCsv: () => void;
+  onSaveResult: () => void;
+  onOpenResult: () => void;
+  onStatus: (msg: string) => void;
+  onClose: () => void;
+}
+
+export const SimviewModal: React.FC<SimviewModalProps> = ({
+  engine,
+  runId,
+  fileName,
+  tStop,
+  signals,
+  serialLogs = [],
+  chunks: initialChunks,
+  metrics: initialMetrics,
+  theme,
+  mode,
+  minimized,
+  onToggleMinimize,
+  onChangeMode,
+  onExportCsv,
+  onSaveResult,
+  onOpenResult,
+  onStatus,
+  onClose,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const [screens, setScreens] = useState<SimviewScreen[]>(() => createInitialScreens(signals));
+  const [activeChunks, setActiveChunks] = useState<Record<string, WaveformBinaryChunk>>(initialChunks);
+  const [fftMap, setFftMap] = useState<Record<string, FftSpectrum>>({});
+  const [fftSettings, setFftSettings] = useState<FftViewSettings>(createDefaultFftSettings);
+  const [fMinInput, setFMinInput] = useState("0");
+  const [fMaxInput, setFMaxInput] = useState("");
+  const [cursorsOn, setCursorsOn] = useState(true);
+  const [zoomMode, setZoomMode] = useState(false);
+  const [fftOn, setFftOn] = useState(false);
+  const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null);
+  const [zoomDragNorm, setZoomDragNorm] = useState<{ start: number; end: number } | null>(null);
+  const [x1Norm, setX1Norm] = useState(0.25);
+  const [x2Norm, setX2Norm] = useState(0.72);
+  const [curvesModalOpen, setCurvesModalOpen] = useState(false);
+  const [yAxisModalOpen, setYAxisModalOpen] = useState(false);
+  const [serialOpen, setSerialOpen] = useState(false);
+  const [windowMetrics, setWindowMetrics] = useState<Record<string, SignalMetrics>>(initialMetrics);
+
+  useEffect(() => {
+    setWindowMetrics(initialMetrics);
+  }, [initialMetrics]);
+
+  const draggingCursorRef = useRef<"x1" | "x2" | null>(null);
+  const zoomStartRef = useRef<number | null>(null);
+  const zoomDragRef = useRef<{ start: number; end: number } | null>(null);
+
+  useEffect(() => {
+    setActiveChunks(initialChunks);
+  }, [initialChunks]);
+
+  useEffect(() => {
+    if (!zoomRange) {
+      setActiveChunks(initialChunks);
+      return;
+    }
+    let cancelled = false;
+    const pixelWidth = Math.max(400, wrapRef.current?.clientWidth ?? 800);
+    Promise.all(
+      signals.map(async (sig) => {
+        const ch = await engine.getWaveformChunk({
+          runId,
+          signal: sig,
+          tStart: zoomRange.tStart,
+          tEnd: zoomRange.tEnd,
+          pixelWidth,
+          mode: "minmax",
+        });
+        return [sig, ch] as const;
+      }),
+    ).then((entries) => {
+      if (!cancelled) {
+        setActiveChunks(Object.fromEntries(entries));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [zoomRange, signals, engine, runId, initialChunks]);
+
+  useEffect(() => {
+    if (!fftOn) return;
+    let cancelled = false;
+    const tStart = zoomRange?.tStart;
+    const tEnd = zoomRange?.tEnd;
+    Promise.all(
+      signals.map(async (sig) => {
+        const spec = await engine.getFft(runId, sig, tStart, tEnd);
+        return [sig, spec] as const;
+      }),
+    ).then((entries) => {
+      if (!cancelled) {
+        setFftMap(Object.fromEntries(entries));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fftOn, signals, engine, runId, zoomRange]);
+
+  useEffect(() => {
+    if (minimized) return;
+    const draw = () => {
+      const canvas = canvasRef.current;
+      const wrap = wrapRef.current;
+      if (!canvas || !wrap) return;
+      drawSimviewPlot(canvas, wrap.clientWidth, wrap.clientHeight, {
+        screens,
+        allSignals: signals,
+        chunks: activeChunks,
+        fftMap,
+        fftSettings,
+        theme,
+        fftOn,
+        cursorsOn,
+        x1Norm,
+        x2Norm,
+        zoomRange,
+        zoomDragNorm,
+        tStop,
+      });
+    };
+    draw();
+    window.addEventListener("resize", draw);
+    return () => window.removeEventListener("resize", draw);
+  }, [
+    minimized,
+    screens,
+    signals,
+    activeChunks,
+    fftMap,
+    fftSettings,
+    theme,
+    fftOn,
+    cursorsOn,
+    x1Norm,
+    x2Norm,
+    zoomRange,
+    zoomDragNorm,
+    tStop,
+    mode,
+  ]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!canvasRef.current) return;
+      const rect = canvasRef.current.getBoundingClientRect();
+      const plotW = Math.max(1, rect.width - PLOT_PAD_L - PLOT_PAD_R);
+      const norm = Math.max(0, Math.min(1, (e.clientX - rect.left - PLOT_PAD_L) / plotW));
+
+      if (draggingCursorRef.current) {
+        if (draggingCursorRef.current === "x1") setX1Norm(norm);
+        else setX2Norm(norm);
+      } else if (zoomStartRef.current !== null) {
+        const nextDrag = { start: zoomStartRef.current, end: norm };
+        zoomDragRef.current = nextDrag;
+        setZoomDragNorm(nextDrag);
+      }
+    };
+
+    const onUp = () => {
+      draggingCursorRef.current = null;
+      if (zoomStartRef.current !== null) {
+        const cur = zoomDragRef.current;
+        zoomStartRef.current = null;
+        zoomDragRef.current = null;
+        setZoomDragNorm(null);
+        if (cur && Math.abs(cur.end - cur.start) > 0.02) {
+          const curStart = zoomRange?.tStart ?? 0;
+          const curEnd = zoomRange?.tEnd ?? tStop;
+          const span = curEnd - curStart;
+          const nextStart = curStart + Math.min(cur.start, cur.end) * span;
+          const nextEnd = curStart + Math.max(cur.start, cur.end) * span;
+          setZoomRange({ tStart: nextStart, tEnd: nextEnd });
+          onStatus(
+            `Zoomed SIMVIEW to ${(nextStart * 1000).toFixed(3)}ms .. ${(nextEnd * 1000).toFixed(3)}ms`,
+          );
+        }
+      }
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [zoomRange, tStop, onStatus]);
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (fftOn || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const plotW = Math.max(1, rect.width - PLOT_PAD_L - PLOT_PAD_R);
+    const norm = Math.max(0, Math.min(1, (e.clientX - rect.left - PLOT_PAD_L) / plotW));
+
+    if (zoomMode || e.shiftKey) {
+      zoomStartRef.current = norm;
+      const initDrag = { start: norm, end: norm };
+      zoomDragRef.current = initDrag;
+      setZoomDragNorm(initDrag);
+      return;
+    }
+
+    if (!cursorsOn) return;
+    if (Math.abs(norm - x1Norm) < Math.abs(norm - x2Norm)) {
+      draggingCursorRef.current = "x1";
+      setX1Norm(norm);
+    } else {
+      draggingCursorRef.current = "x2";
+      setX2Norm(norm);
+    }
+  };
+
+  const applyFftRange = (minRaw: string, maxRaw: string) => {
+    const fMinHz = Math.max(0, parseEngValue(minRaw || "0", 0));
+    const trimmedMax = maxRaw.trim();
+    const fMaxHz = trimmedMax ? parseEngValue(trimmedMax, 100_000) : null;
+    setFftSettings((prev) => ({
+      ...prev,
+      fMinHz,
+      fMaxHz: fMaxHz !== null && fMaxHz > fMinHz ? fMaxHz : null,
+    }));
+  };
+
+  const handleExportPng = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/png"),
+    );
+    if (!blob) {
+      onStatus("Failed to encode SIMVIEW PNG image.");
+      return;
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const saved = await downloadBinaryFile("openesim_simview.png", bytes, "image/png");
+    if (saved) {
+      onStatus("Exported SIMVIEW screenshot to openesim_simview.png");
+    }
+  };
+
+  const handleExportSvg = async () => {
+    const wrap = wrapRef.current;
+    const svg = exportSimviewSvg(wrap?.clientWidth ?? 900, wrap?.clientHeight ?? 480, {
+      screens,
+      allSignals: signals,
+      chunks: activeChunks,
+      fftMap,
+      fftSettings,
+      theme,
+      fftOn,
+      cursorsOn,
+      x1Norm,
+      x2Norm,
+      zoomRange,
+      zoomDragNorm: null,
+      tStop,
+    });
+    const saved = await downloadTextFile(
+      "openesim_simview.svg",
+      svg,
+      "image/svg+xml;charset=utf-8",
+    );
+    if (saved) {
+      onStatus("Exported SIMVIEW vector plot to openesim_simview.svg");
+    }
+  };
+
+  const displayedSignals = useMemo(
+    () => Array.from(new Set(screens.flatMap((s) => s.signals))),
+    [screens],
+  );
+  const displayedSignalsKey = useMemo(
+    () => JSON.stringify(displayedSignals),
+    [displayedSignals],
+  );
+
+  // Fetch exact trapezoidal AVG / RMS / Ripple / Overshoot from Rust Core (esim-core)
+  // with a 100ms debounce when dragging Cursor X1/X2 or zooming (Strict Boundary: zero UI math).
+  useEffect(() => {
+    const activeSignals = JSON.parse(displayedSignalsKey) as string[];
+    if (minimized || activeSignals.length === 0) return;
+    const tStart = zoomRange?.tStart ?? 0;
+    const tEnd = zoomRange?.tEnd ?? tStop;
+    const span = Math.max(1e-12, tEnd - tStart);
+    const t1 = tStart + Math.min(x1Norm, x2Norm) * span;
+    const t2 = tStart + Math.max(x1Norm, x2Norm) * span;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      Promise.all(
+        activeSignals.map(async (sig) => {
+          const m = await engine.getMetrics(runId, sig, t1, t2);
+          return [sig, m] as const;
+        }),
+      )
+        .then((entries) => {
+          if (!cancelled) {
+            setWindowMetrics(Object.fromEntries(entries));
+          }
+        })
+        .catch(() => {});
+    }, 100);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [minimized, engine, runId, tStop, zoomRange, x1Norm, x2Norm, displayedSignalsKey]);
+
+  const resTitle = fileName.endsWith(".esim.res")
+    ? fileName
+    : fileName.replace(".esim.json", ".esim.res");
+
+  if (minimized) {
+    return (
+      <div id="simview-min-bar">
+        <span className="sv-min-title">SIMVIEW — {resTitle}</span>
+        <div className="sv-min-actions">
+          <button type="button" className="cad-btn primary" onClick={onToggleMinimize}>
+            Restore
+          </button>
+          <button type="button" className="cad-btn" onClick={onClose} data-tooltip="Close SIMVIEW">
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const measureRows = displayedSignals.map((name) => {
+    const globalIdx = Math.max(0, signals.indexOf(name));
+    const meta = getSignalStyle(name, globalIdx);
+    const ch = activeChunks[name];
+    const spec = fftMap[name];
+    const coreMetric = windowMetrics[name] ?? initialMetrics[name];
+
+    if (!ch || ch.pointCount === 0) {
+      return {
+        name,
+        color: meta.color,
+        x1: 0,
+        x2: 0,
+        dx: 0,
+        y1: 0,
+        y2: 0,
+        dy: 0,
+        avg: coreMetric?.avg ?? 0,
+        rms: coreMetric?.rms ?? 0,
+        ripple: coreMetric?.ripplePp ?? 0,
+        overshoot: coreMetric?.overshootPct ?? null,
+        thdPct: spec?.thdPct ?? coreMetric?.thdPct,
+      };
+    }
+
+    const N = ch.pointCount;
+    const isMinMax = ch.mode === "minmax" && ch.values.length >= N * 2;
+    const valAt = (idx: number) =>
+      isMinMax ? (ch.values[idx * 2] + ch.values[idx * 2 + 1]) * 0.5 : ch.values[idx];
+
+    const i1 = Math.min(N - 1, Math.max(0, Math.round(x1Norm * (N - 1))));
+    const i2 = Math.min(N - 1, Math.max(0, Math.round(x2Norm * (N - 1))));
+    const x1 = ch.time[i1] * 1000;
+    const x2 = ch.time[i2] * 1000;
+    const dx = Math.abs(x2 - x1);
+    const y1 = valAt(i1);
+    const y2 = valAt(i2);
+
+    return {
+      name,
+      color: meta.color,
+      x1,
+      x2,
+      dx,
+      y1,
+      y2,
+      dy: y2 - y1,
+      avg: coreMetric?.avg ?? 0,
+      rms: coreMetric?.rms ?? 0,
+      ripple: coreMetric?.ripplePp ?? 0,
+      overshoot: coreMetric?.overshootPct ?? null,
+      thdPct: spec?.thdPct ?? coreMetric?.thdPct,
+    };
+  });
+
+  const winClass =
+    mode === "maximized" ? "open maximized" : mode === "split" ? "open split-mode" : "open";
+
+  const handleJumpToTime = (timeSec: number) => {
+    const curStart = zoomRange?.tStart ?? 0;
+    const curEnd = zoomRange?.tEnd ?? tStop;
+    const clamped = Math.max(curStart, Math.min(curEnd, timeSec));
+    const norm = (clamped - curStart) / Math.max(1e-12, curEnd - curStart);
+    setCursorsOn(true);
+    setFftOn(false);
+    setX1Norm(norm);
+    onStatus(`Jumped Cursor X1 to ${(timeSec * 1000).toFixed(3)}ms`);
+  };
+
+  return (
+    <>
+      <div id="simview-win" className={winClass}>
+        <div className="dlg-titlebar">
+          <span>SIMVIEW - {resTitle}</span>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+            <span className="dlg-close" onClick={onToggleMinimize} data-tooltip="Minimize">
+              _
+            </span>
+            <span
+              className="dlg-close"
+              onClick={() => onChangeMode(mode === "split" ? "floating" : "split")}
+              data-tooltip="Split View"
+            >
+              ◫
+            </span>
+            <span
+              className="dlg-close"
+              onClick={() => onChangeMode(mode === "maximized" ? "floating" : "maximized")}
+              data-tooltip="Maximize"
+            >
+              □
+            </span>
+            <span className="dlg-close" onClick={onClose} data-tooltip="Close">
+              ×
+            </span>
+          </div>
+        </div>
+
+        {/* 24x24 CAD Icon Toolbar (P2-FE-2) */}
+        <div className="sv-toolbar">
+          <button
+            type="button"
+            className="tb-btn"
+            data-tooltip="Add/Delete Curves (Multi-Screen)"
+            onClick={() => setCurvesModalOpen(true)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M2 12l3-4 3 2 4-6" stroke="#cc0000" />
+              <path d="M11 11h4M13 9v4" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="tb-btn"
+            data-tooltip="Add Screen (New Subplot)"
+            onClick={() => setScreens((prev) => addSimviewScreen(prev, signals))}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <rect x="2" y="2" width="12" height="5" />
+              <rect x="2" y="9" width="12" height="5" strokeDasharray="2 1" />
+              <path d="M8 10.5v2M7 11.5h2" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="tb-btn"
+            data-tooltip="Y-Axis Settings (Per Screen)"
+            onClick={() => setYAxisModalOpen(true)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M4 2v12M2.5 4L4 2l1.5 2M2.5 12L4 14l1.5-2" />
+              <path d="M8 5h6M8 8h4M8 11h6" />
+            </svg>
+          </button>
+          <div className="tb-sep" />
+          <button
+            type="button"
+            className={`tb-btn ${zoomMode ? "active" : ""}`}
+            data-tooltip="Zoom Box (Drag across plot or Shift+Drag)"
+            onClick={() => setZoomMode((v) => !v)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <circle cx="7" cy="7" r="4.5" />
+              <path d="M10.5 10.5L14 14M7 5v4M5 7h4" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="tb-btn"
+            data-tooltip="Fit All (Reset Zoom & Cursors)"
+            onClick={() => {
+              setZoomRange(null);
+              setX1Norm(0.25);
+              setX2Norm(0.72);
+              onStatus("SIMVIEW Fit All (full range)");
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`tb-btn ${cursorsOn ? "active" : ""}`}
+            data-tooltip="Cursor Measure (X1 / X2)"
+            onClick={() => {
+              setCursorsOn((v) => !v);
+              setZoomMode(false);
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <line x1="5" y1="2" x2="5" y2="14" stroke="#0055dd" strokeDasharray="2 1" />
+              <line x1="11" y1="2" x2="11" y2="14" stroke="#cc0000" strokeDasharray="2 1" />
+              <path d="M5 8h6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`tb-btn ${fftOn ? "active" : ""}`}
+            data-tooltip="FFT Spectrum View"
+            onClick={() => setFftOn((v) => !v)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M2 13h12" strokeWidth="1.1" />
+              <path d="M4 13V4M7 13V7M10 13V9M13 13V11" stroke="#0044cc" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`tb-btn ${serialOpen ? "active" : ""}`}
+            data-tooltip="Serial / Bus Monitor (Time-Synced Cursor Jump)"
+            onClick={() => setSerialOpen((v) => !v)}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <rect x="1.5" y="2.5" width="13" height="11" />
+              <path d="M3.5 6l2 2-2 2M7 10h5" />
+            </svg>
+          </button>
+          <div className="tb-sep" />
+          <button type="button" className="tb-btn" data-tooltip="Export CSV" onClick={onExportCsv}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <path d="M3 2h7l3 3v9H3V2z" />
+              <path d="M5 8h6M5 10.5h6M5 13h4" />
+            </svg>
+          </button>
+          <button type="button" className="tb-btn" data-tooltip="Export PNG" onClick={() => void handleExportPng()}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <rect x="2" y="3" width="12" height="10" />
+              <circle cx="5.5" cy="6.5" r="1.2" fill="currentColor" />
+              <path d="M2 11l3.5-3 2.5 2 2.5-2.5L14 11" />
+            </svg>
+          </button>
+          <button type="button" className="tb-btn" data-tooltip="Export SVG Vector" onClick={() => void handleExportSvg()}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <path d="M2 12c3-8 9-8 12 0" />
+              <circle cx="2" cy="12" r="1.3" fill="currentColor" />
+              <circle cx="14" cy="12" r="1.3" fill="currentColor" />
+              <path d="M8 4v4" />
+            </svg>
+          </button>
+          <div className="tb-sep" />
+          <button type="button" className="tb-btn" data-tooltip="Save Result (.esim.res)" onClick={onSaveResult}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M2 2h10l2 2v10H2V2z" />
+              <rect x="4" y="2" width="6" height="4" />
+              <rect x="4" y="9" width="8" height="5" />
+            </svg>
+          </button>
+          <button type="button" className="tb-btn" data-tooltip="Open Result (.esim.res)" onClick={onOpenResult}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M2 4h4l2 2h6v7H2V4z" />
+            </svg>
+          </button>
+        </div>
+
+        {/* FFT Controls Sub-bar (Phase 2.2) */}
+        {fftOn && (
+          <div className="sv-subbar">
+            <label className="sv-field">
+              <span>Fmin:</span>
+              <input
+                type="text"
+                value={fMinInput}
+                placeholder="0"
+                onChange={(e) => {
+                  setFMinInput(e.target.value);
+                  applyFftRange(e.target.value, fMaxInput);
+                }}
+              />
+            </label>
+            <label className="sv-field">
+              <span>Fmax:</span>
+              <input
+                type="text"
+                value={fMaxInput}
+                placeholder="Auto (50k)"
+                onChange={(e) => {
+                  setFMaxInput(e.target.value);
+                  applyFftRange(fMinInput, e.target.value);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="sv-btn"
+              onClick={() => {
+                setFMinInput("0");
+                setFMaxInput("");
+                setFftSettings((prev) => ({ ...prev, fMinHz: 0, fMaxHz: null }));
+              }}
+            >
+              Auto
+            </button>
+            <div className="tb-sep" />
+            <button
+              type="button"
+              className={`sv-btn ${fftSettings.scale === "linear" ? "active" : ""}`}
+              onClick={() => setFftSettings((prev) => ({ ...prev, scale: "linear" }))}
+            >
+              Linear
+            </button>
+            <button
+              type="button"
+              className={`sv-btn ${fftSettings.scale === "db" ? "active" : ""}`}
+              onClick={() => setFftSettings((prev) => ({ ...prev, scale: "db" }))}
+            >
+              dB
+            </button>
+            <div className="tb-sep" />
+            <label className="sv-check">
+              <input
+                type="checkbox"
+                checked={fftSettings.hideDc}
+                onChange={(e) =>
+                  setFftSettings((prev) => ({ ...prev, hideDc: e.target.checked }))
+                }
+              />
+              <span>Hide DC (0 Hz)</span>
+            </label>
+          </div>
+        )}
+
+        <div id="sv-canvas-wrap" ref={wrapRef}>
+          <canvas
+            id="sv-canvas"
+            ref={canvasRef}
+            style={{ cursor: zoomMode ? "zoom-in" : "crosshair" }}
+            onMouseDown={handleCanvasMouseDown}
+          />
+        </div>
+
+        {serialOpen && (
+          <SerialMonitor
+            logs={serialLogs}
+            onJumpToTime={handleJumpToTime}
+            onClose={() => setSerialOpen(false)}
+          />
+        )}
+
+        <div id="sv-measure-bar">
+          <table className="sv-table">
+            <thead>
+              <tr>
+                <th>Signal</th>
+                <th>X1 (ms)</th>
+                <th>X2 (ms)</th>
+                <th>dX (ms)</th>
+                <th>Y1</th>
+                <th>Y2</th>
+                <th>dY</th>
+                <th>AVG</th>
+                <th>RMS</th>
+                <th>Ripple (pk-pk)</th>
+                <th>Overshoot %</th>
+                {fftOn && <th>THD %</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {measureRows.map((row) => (
+                <tr key={row.name}>
+                  <td style={{ color: row.color }}>{row.name}</td>
+                  <td>{row.x1.toFixed(3)}</td>
+                  <td>{row.x2.toFixed(3)}</td>
+                  <td>{row.dx.toFixed(3)}</td>
+                  <td>{row.y1.toFixed(3)}</td>
+                  <td>{row.y2.toFixed(3)}</td>
+                  <td>{row.dy.toFixed(3)}</td>
+                  <td>{row.avg.toFixed(3)}</td>
+                  <td>{row.rms.toFixed(3)}</td>
+                  <td>{row.ripple.toFixed(3)}</td>
+                  <td>{row.overshoot !== null && row.overshoot !== undefined ? `${row.overshoot.toFixed(1)}%` : "—"}</td>
+                  {fftOn && <td>{(row.thdPct ?? 0).toFixed(2)}%</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {curvesModalOpen && (
+        <CurvesDialog
+          screens={screens}
+          allSignals={signals}
+          onSetScreenSignals={(screenId, nextSigs) =>
+            setScreens((prev) => setScreenSignals(prev, screenId, nextSigs))
+          }
+          onAddScreen={() => setScreens((prev) => addSimviewScreen(prev, signals))}
+          onRemoveScreen={(screenId) =>
+            setScreens((prev) => removeSimviewScreen(prev, screenId))
+          }
+          onClose={() => setCurvesModalOpen(false)}
+        />
+      )}
+
+      {/* Manual Y-Axis Per-Screen Dialog (Phase 2.2) */}
+      {yAxisModalOpen && (
+        <div id="yaxis-dialog" className="cad-dialog open" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="dlg-titlebar">
+            <span>SIMVIEW — Y-Axis Settings (Per Screen)</span>
+            <span className="dlg-close" onClick={() => setYAxisModalOpen(false)}>
+              ×
+            </span>
+          </div>
+          <div className="dlg-body">
+            {screens.map((scr, idx) => (
+              <div key={scr.id} className="yaxis-row">
+                <span className="yaxis-label">
+                  Screen {idx + 1} ({scr.signals.join(", ") || "Empty"}):
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder="Auto Min"
+                  value={scr.yMin ?? ""}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const v = raw === "" ? null : Number(raw);
+                    setScreens((prev) =>
+                      setScreenYAxis(
+                        prev,
+                        scr.id,
+                        v !== null && Number.isFinite(v) ? v : null,
+                        scr.yMax ?? null,
+                      ),
+                    );
+                  }}
+                />
+                <input
+                  type="number"
+                  step="any"
+                  placeholder="Auto Max"
+                  value={scr.yMax ?? ""}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const v = raw === "" ? null : Number(raw);
+                    setScreens((prev) =>
+                      setScreenYAxis(
+                        prev,
+                        scr.id,
+                        scr.yMin ?? null,
+                        v !== null && Number.isFinite(v) ? v : null,
+                      ),
+                    );
+                  }}
+                />
+                <button
+                  type="button"
+                  className="cad-btn"
+                  onClick={() => setScreens((prev) => setScreenYAxis(prev, scr.id, null, null))}
+                >
+                  Auto
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="dlg-footer">
+            <button
+              type="button"
+              className="cad-btn primary"
+              onClick={() => setYAxisModalOpen(false)}
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

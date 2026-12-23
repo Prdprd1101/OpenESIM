@@ -1,0 +1,1287 @@
+use crate::controls::{strip_signal_sign, ControlGraph, ControlGraphError};
+use crate::mcu::parse_pin_name;
+use crate::schema::{is_diff_voltage_probe_type, CircuitFile, ElectricalComponent};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+const MIN_ABSOLUTE_DT: f64 = 1e-9; // 1 ns
+const MAX_STEP_COUNT: f64 = 2_000_000.0; // 2 million steps
+
+/// Exact Data Contract matching `apps/esim-ui/src/bridge/engine_client.ts` (`LintDiagnostic`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LintDiagnostic {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    pub target_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LintResult {
+    pub valid: bool,
+    pub diagnostics: Vec<LintDiagnostic>,
+}
+
+pub fn lint_circuit_result(circuit: &CircuitFile) -> LintResult {
+    lint_circuit_result_with_base_dir(circuit, None)
+}
+
+pub fn lint_circuit_result_with_base_dir(
+    circuit: &CircuitFile,
+    base_dir: Option<&Path>,
+) -> LintResult {
+    let diagnostics = lint_circuit_with_base_dir(circuit, base_dir);
+    let valid = !diagnostics.iter().any(|d| d.severity == "error");
+    LintResult { valid, diagnostics }
+}
+
+fn is_ground_node(name: &str) -> bool {
+    name.eq_ignore_ascii_case("gnd") || name == "0"
+}
+
+pub fn lint_circuit(circuit: &CircuitFile) -> Vec<LintDiagnostic> {
+    lint_circuit_with_base_dir(circuit, None)
+}
+
+pub fn lint_circuit_with_base_dir(
+    circuit: &CircuitFile,
+    base_dir: Option<&Path>,
+) -> Vec<LintDiagnostic> {
+    let canonical = circuit.canonicalize_for_simulation();
+    let mut diagnostics = Vec::new();
+
+    let dt = canonical.simulation.dt_max;
+    let t_stop = canonical.simulation.t_stop;
+
+    // 1. Simulation parameter validation & Time-Step Safety Guards
+    let dt_valid = dt.is_finite() && dt > 0.0;
+    let t_stop_valid = t_stop.is_finite() && t_stop > 0.0;
+
+    if !dt_valid {
+        diagnostics.push(LintDiagnostic {
+            code: "INVALID_PARAM".to_string(),
+            severity: "error".to_string(),
+            message: format!("Invalid simulation.dt_max ({}): must be > 0.", dt),
+            target_type: "global".to_string(),
+            target_id: None,
+            node: None,
+            line: None,
+        });
+    }
+    if !t_stop_valid {
+        diagnostics.push(LintDiagnostic {
+            code: "INVALID_PARAM".to_string(),
+            severity: "error".to_string(),
+            message: format!("Invalid simulation.t_stop ({}): must be > 0.", t_stop),
+            target_type: "global".to_string(),
+            target_id: None,
+            node: None,
+            line: None,
+        });
+    }
+    if dt_valid && t_stop_valid && dt > t_stop {
+        diagnostics.push(LintDiagnostic {
+            code: "INVALID_PARAM".to_string(),
+            severity: "error".to_string(),
+            message: format!(
+                "simulation.dt_max ({}) exceeds simulation.t_stop ({}).",
+                dt, t_stop
+            ),
+            target_type: "global".to_string(),
+            target_id: None,
+            node: None,
+            line: None,
+        });
+    }
+
+    // Time-Step Guard 1: Absolute minimum step (1 ns)
+    if dt_valid && dt < MIN_ABSOLUTE_DT {
+        diagnostics.push(LintDiagnostic {
+            code: "TIMESTEP_TOO_FINE".to_string(),
+            severity: "error".to_string(),
+            message: format!(
+                "Time step dt_max ({:.3e} s) is below the absolute minimum (1 ns).",
+                dt
+            ),
+            target_type: "global".to_string(),
+            target_id: None,
+            node: None,
+            line: None,
+        });
+    }
+
+    // Time-Step Guard 2: Max step count (2,000,000 steps)
+    if dt_valid && t_stop_valid && (t_stop / dt) > MAX_STEP_COUNT {
+        let min_dt = t_stop / MAX_STEP_COUNT;
+        diagnostics.push(LintDiagnostic {
+            code: "TOO_MANY_STEPS".to_string(),
+            severity: "error".to_string(),
+            message: format!(
+                "Simulation requires {:.0} steps (limit: 2,000,000). Increase dt_max to at least {:.3e} s or reduce t_stop.",
+                t_stop / dt,
+                min_dt
+            ),
+            target_type: "global".to_string(),
+            target_id: None,
+            node: None,
+            line: None,
+        });
+    }
+
+    // 2. Ground check (NO_GROUND)
+    let has_ground = canonical.electrical.iter().any(|c| {
+        c.comp_type == "Ground" || c.nodes.iter().any(|n| is_ground_node(n))
+    });
+    if !has_ground {
+        diagnostics.push(LintDiagnostic {
+            code: "NO_GROUND".to_string(),
+            severity: "error".to_string(),
+            message: "Circuit has no Ground (gnd) reference node.".to_string(),
+            target_type: "global".to_string(),
+            target_id: None,
+            node: None,
+            line: None,
+        });
+    }
+
+    // 2.9 Raw non-numeric / empty parameter validation (before canonicalization drops/defaults them)
+    let mut raw_bad_params: HashSet<(String, String)> = HashSet::new();
+    for comp in &circuit.electrical {
+        let numeric_keys = numeric_param_keys_for_electrical(&comp.comp_type);
+        for (k, val) in &comp.params {
+            if numeric_keys.contains(&k.as_str()) {
+                let is_valid = matches!(val.as_f64(), Some(v) if v.is_finite());
+                if !is_valid {
+                    raw_bad_params.insert((comp.id.clone(), k.to_ascii_lowercase()));
+                    let shown = match val {
+                        crate::schema::ParamValue::Text(s) => format!("\"{}\"", s),
+                        crate::schema::ParamValue::Number(v) => v.to_string(),
+                    };
+                    diagnostics.push(LintDiagnostic {
+                        code: "INVALID_PARAM".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "{} '{}' has invalid non-numeric or empty parameter '{}' = {}.",
+                            comp.comp_type, comp.id, k, shown
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                }
+            }
+        }
+    }
+
+    // Collect driven gate signal names from controls, MCU pins, and PWMGate blocks
+    let mut driven_gate_signals: HashSet<String> = HashSet::new();
+    for ctrl in &canonical.controls {
+        if !ctrl.out.trim().is_empty() {
+            driven_gate_signals.insert(ctrl.out.trim().to_string());
+        }
+    }
+    for mcu in &canonical.mcu {
+        for sig in mcu.pins.values() {
+            if !sig.trim().is_empty() {
+                driven_gate_signals.insert(sig.trim().to_string());
+            }
+        }
+    }
+    for comp in &circuit.electrical {
+        if comp.comp_type == "PWMGate" {
+            driven_gate_signals.insert(comp.id.clone());
+            if let Some(gate_node) = comp.nodes.last().or_else(|| comp.nodes.first()) {
+                if !gate_node.trim().is_empty() {
+                    driven_gate_signals.insert(gate_node.trim().to_string());
+                }
+            }
+        }
+    }
+
+    // 3. Per-component parameter checks + node pin counting + voltage-source loop + f_sw_max
+    let mut node_pins: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut voltage_sources: Vec<(&str, &str, &str)> = Vec::new();
+    let mut f_sw_max: f64 = 0.0;
+
+    for comp in &canonical.electrical {
+        for n in &comp.nodes {
+            if !is_ground_node(n) {
+                node_pins.entry(n.clone()).or_default().push(comp.id.clone());
+            }
+        }
+
+        match comp.comp_type.as_str() {
+            "Resistor" => {
+                if !raw_bad_params.contains(&(comp.id.clone(), "r".to_string())) {
+                    check_positive_param(&mut diagnostics, comp, &["r", "R"]);
+                }
+            }
+            "Inductor" => {
+                if !raw_bad_params.contains(&(comp.id.clone(), "l".to_string())) {
+                    check_positive_param(&mut diagnostics, comp, &["l", "L"]);
+                }
+            }
+            "Capacitor" => {
+                if !raw_bad_params.contains(&(comp.id.clone(), "c".to_string())) {
+                    check_positive_param(&mut diagnostics, comp, &["c", "C"]);
+                }
+            }
+            "DCSource" => {
+                if !raw_bad_params.contains(&(comp.id.clone(), "v".to_string())) {
+                    match comp.param_f64(&["v", "V"]) {
+                        Some(v) if v.is_finite() => {}
+                        _ => diagnostics.push(LintDiagnostic {
+                            code: "INVALID_PARAM".to_string(),
+                            severity: "error".to_string(),
+                            message: format!(
+                                "DCSource '{}' is missing a finite 'v' parameter.",
+                                comp.id
+                            ),
+                            target_type: "component".to_string(),
+                            target_id: Some(comp.id.clone()),
+                            node: None,
+                            line: None,
+                        }),
+                    }
+                }
+                if comp.nodes.len() >= 2 {
+                    voltage_sources.push((
+                        comp.id.as_str(),
+                        comp.nodes[0].as_str(),
+                        comp.nodes[1].as_str(),
+                    ));
+                }
+            }
+            "IdealSwitch" => {
+                if comp.params.contains_key("r_on") {
+                    check_positive_param(&mut diagnostics, comp, &["r_on", "Ron"]);
+                }
+                if comp.params.contains_key("r_off") {
+                    check_positive_param(&mut diagnostics, comp, &["r_off", "Roff"]);
+                }
+                let duty = comp.param_f64(&["duty", "Duty"]).unwrap_or(0.0);
+                if !duty.is_finite() || !(0.0..=1.0).contains(&duty) {
+                    diagnostics.push(LintDiagnostic {
+                        code: "INVALID_PARAM".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "IdealSwitch '{}' has invalid duty ({}): must be in [0, 1].",
+                            comp.id, duty
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                }
+                if let Some(freq) = comp.param_f64(&["freq", "Freq"]) {
+                    if !freq.is_finite() || freq < 0.0 {
+                        diagnostics.push(LintDiagnostic {
+                            code: "INVALID_PARAM".to_string(),
+                            severity: "error".to_string(),
+                            message: format!(
+                                "IdealSwitch '{}' has invalid freq ({}): must be >= 0.",
+                                comp.id, freq
+                            ),
+                            target_type: "component".to_string(),
+                            target_id: Some(comp.id.clone()),
+                            node: None,
+                            line: None,
+                        });
+                    } else if duty > 0.0 && duty < 1.0 && freq > f_sw_max {
+                        f_sw_max = freq;
+                    }
+                }
+                let has_duty = duty.is_finite() && duty > 0.0;
+                let gate_is_driven = comp
+                    .gate
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|g| driven_gate_signals.contains(g))
+                    .unwrap_or(false);
+                if !has_duty && !gate_is_driven {
+                    diagnostics.push(LintDiagnostic {
+                        code: "UNDRIVEN_SWITCH_GATE".to_string(),
+                        severity: "warning".to_string(),
+                        message: format!(
+                            "Switch '{}' has no driving gate signal and duty is 0; it will remain open (OFF).",
+                            comp.id
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                }
+            }
+            "IdealDiode" => {
+                if comp.params.contains_key("r_on") {
+                    check_positive_param(&mut diagnostics, comp, &["r_on", "Ron"]);
+                }
+                if comp.params.contains_key("r_off") {
+                    check_positive_param(&mut diagnostics, comp, &["r_off", "Roff"]);
+                }
+            }
+            "Ground" => {}
+            _ => {}
+        }
+    }
+
+    // 3.3 Differential Voltage Probe validation (must have 2 non-empty node connections)
+    // Checked on unstripped `circuit.electrical` because `canonical` removes UI-only probes
+    // so they never trigger false `FLOATING_NODE` errors.
+    for comp in &circuit.electrical {
+        if is_diff_voltage_probe_type(&comp.comp_type) {
+            let pos_ok = comp
+                .nodes
+                .first()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            let neg_ok = comp
+                .nodes
+                .get(1)
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !pos_ok || !neg_ok {
+                diagnostics.push(LintDiagnostic {
+                    code: "INVALID_PROBE".to_string(),
+                    severity: "warning".to_string(),
+                    message: format!(
+                        "DiffVoltageProbe '{}' must have 2 connected nodes (+ and -) to measure differential voltage.",
+                        comp.id
+                    ),
+                    target_type: "component".to_string(),
+                    target_id: Some(comp.id.clone()),
+                    node: None,
+                    line: None,
+                });
+            }
+        }
+    }
+
+    // 3.4 MCU blocks validation (board, firmware/code presence, pin names)
+    for mcu in &canonical.mcu {
+        let board_lc = mcu.board.trim().to_ascii_lowercase();
+        if !board_lc.starts_with("arduino") && !board_lc.starts_with("stm32") {
+            diagnostics.push(LintDiagnostic {
+                code: "MCU_UNSUPPORTED_BOARD".to_string(),
+                severity: "error".to_string(),
+                message: format!(
+                    "MCU '{}' has unsupported board '{}'. Supported: arduino_uno, stm32f103.",
+                    mcu.id, mcu.board
+                ),
+                target_type: "mcu".to_string(),
+                target_id: Some(mcu.id.clone()),
+                node: None,
+                line: None,
+            });
+        }
+
+        let has_fw = mcu
+            .firmware
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_code = mcu
+            .code
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+
+        if !has_fw && !has_code {
+            diagnostics.push(LintDiagnostic {
+                code: "MCU_NO_FIRMWARE".to_string(),
+                severity: "error".to_string(),
+                message: format!(
+                    "MCU '{}' must specify either a 'firmware' path or embedded 'code'.",
+                    mcu.id
+                ),
+                target_type: "mcu".to_string(),
+                target_id: Some(mcu.id.clone()),
+                node: None,
+                line: None,
+            });
+        } else if has_fw {
+            if let Some(fw_rel) = mcu.firmware.as_deref().map(str::trim) {
+                let p = Path::new(fw_rel);
+                let resolved = if p.is_absolute() {
+                    p.to_path_buf()
+                } else if let Some(dir) = base_dir {
+                    dir.join(p)
+                } else {
+                    p.to_path_buf()
+                };
+                if base_dir.is_some() && !resolved.is_file() {
+                    diagnostics.push(LintDiagnostic {
+                        code: "MCU_FIRMWARE_NOT_FOUND".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "MCU '{}' firmware file not found: '{}'.",
+                            mcu.id,
+                            resolved.display()
+                        ),
+                        target_type: "mcu".to_string(),
+                        target_id: Some(mcu.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                }
+            }
+        }
+
+        for pin_name in mcu.pins.keys() {
+            if parse_pin_name(pin_name).is_none() {
+                diagnostics.push(LintDiagnostic {
+                    code: "INVALID_PARAM".to_string(),
+                    severity: "error".to_string(),
+                    message: format!(
+                        "MCU '{}' has unrecognized pin name '{}'.",
+                        mcu.id, pin_name
+                    ),
+                    target_type: "mcu".to_string(),
+                    target_id: Some(mcu.id.clone()),
+                    node: Some(pin_name.clone()),
+                    line: None,
+                });
+            }
+        }
+    }
+
+    // 3.5 Control blocks validation (ALGEBRAIC_LOOP, UNKNOWN_CONTROL_SIGNAL, and PWM f_sw_max)
+    if !canonical.controls.is_empty() {
+        let mut known_signals: HashSet<String> = HashSet::new();
+        known_signals.insert("gnd".to_string());
+        for comp in &canonical.electrical {
+            for n in &comp.nodes {
+                known_signals.insert(n.clone());
+            }
+            if comp.comp_type != "Ground" {
+                known_signals.insert(format!("{}.i", comp.id));
+            }
+        }
+        for comp in &circuit.electrical {
+            if is_diff_voltage_probe_type(&comp.comp_type) {
+                known_signals.insert(format!("diff:{}", comp.id));
+            }
+        }
+        for ctrl in &canonical.controls {
+            known_signals.insert(ctrl.out.clone());
+            if ctrl.block_type == "PWM" {
+                if let Some(freq) = ctrl.param_f64(&["freq", "Freq", "f_sw"]) {
+                    if freq.is_finite() && freq > f_sw_max {
+                        f_sw_max = freq;
+                    }
+                }
+            }
+        }
+
+        for ctrl in &canonical.controls {
+            for raw_in in &ctrl.inputs {
+                let (_, sig_name) = strip_signal_sign(raw_in);
+                if !sig_name.is_empty() && !known_signals.contains(sig_name) {
+                    diagnostics.push(LintDiagnostic {
+                        code: "UNKNOWN_CONTROL_SIGNAL".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "Control block '{}' references unknown input signal '{}'.",
+                            ctrl.id, sig_name
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(ctrl.id.clone()),
+                        node: Some(sig_name.to_string()),
+                        line: None,
+                    });
+                }
+            }
+        }
+
+        if let Err(err) = ControlGraph::from_defs(&canonical.controls) {
+            match err {
+                ControlGraphError::AlgebraicLoop { involved_ids } => {
+                    diagnostics.push(LintDiagnostic {
+                        code: "ALGEBRAIC_LOOP".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "Algebraic loop detected in control blocks ({}). Break the loop with an Integrator or delay.",
+                            involved_ids.join(", ")
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: involved_ids.first().cloned(),
+                        node: None,
+                        line: None,
+                    });
+                }
+                other => {
+                    diagnostics.push(LintDiagnostic {
+                        code: "INVALID_PARAM".to_string(),
+                        severity: "error".to_string(),
+                        message: other.to_string(),
+                        target_type: "global".to_string(),
+                        target_id: None,
+                        node: None,
+                        line: None,
+                    });
+                }
+            }
+        }
+    }
+
+    // Time-Step Guard 3: Switching-Frequency Resolution Guard (TIMESTEP_TOO_COARSE)
+    if dt_valid && t_stop_valid && dt <= t_stop {
+        if f_sw_max > 0.0 {
+            let dt_err = 1.0 / (10.0 * f_sw_max);
+            let dt_warn = 1.0 / (20.0 * f_sw_max);
+            if dt > dt_err {
+                diagnostics.push(LintDiagnostic {
+                    code: "TIMESTEP_TOO_COARSE".to_string(),
+                    severity: "error".to_string(),
+                    message: format!(
+                        "Time step dt_max ({:.3e} s) is too coarse for switching frequency {:.0} Hz (must be <= {:.3e} s; recommended <= {:.3e} s).",
+                        dt, f_sw_max, dt_err, dt_warn
+                    ),
+                    target_type: "global".to_string(),
+                    target_id: None,
+                    node: None,
+                    line: None,
+                });
+            } else if dt > dt_warn {
+                diagnostics.push(LintDiagnostic {
+                    code: "TIMESTEP_TOO_COARSE".to_string(),
+                    severity: "warning".to_string(),
+                    message: format!(
+                        "Time step dt_max ({:.3e} s) may reduce accuracy for switching frequency {:.0} Hz. Recommended dt_max <= {:.3e} s.",
+                        dt, f_sw_max, dt_warn
+                    ),
+                    target_type: "global".to_string(),
+                    target_id: None,
+                    node: None,
+                    line: None,
+                });
+            }
+        } else if (t_stop / dt) < 20.0 {
+            diagnostics.push(LintDiagnostic {
+                code: "TIMESTEP_TOO_COARSE".to_string(),
+                severity: "error".to_string(),
+                message: format!(
+                    "Time step dt_max ({:.3e} s) produces fewer than 20 simulation points over t_stop ({:.3e} s).",
+                    dt, t_stop
+                ),
+                target_type: "global".to_string(),
+                target_id: None,
+                node: None,
+                line: None,
+            });
+        }
+    }
+
+    // 4. Floating node check (FLOATING_NODE) — reports targetType: "component" & targetId clearly
+    for (node_name, attached) in &node_pins {
+        if attached.len() < 2 {
+            let comp_id = attached.first().cloned();
+            let comp_label = comp_id.as_deref().unwrap_or("unknown");
+            diagnostics.push(LintDiagnostic {
+                code: "FLOATING_NODE".to_string(),
+                severity: "error".to_string(),
+                message: format!(
+                    "Node '{}' is floating (only connected to {}). Check if a component or wire was removed.",
+                    node_name, comp_label
+                ),
+                target_type: "component".to_string(),
+                target_id: comp_id,
+                node: Some(node_name.clone()),
+                line: None,
+            });
+        }
+    }
+
+    // 5. Voltage source loop check (VOLTAGE_LOOP) using Union-Find
+    let mut uf = UnionFind::default();
+    for (id, n_pos, n_neg) in voltage_sources {
+        let a = normalize_node(n_pos);
+        let b = normalize_node(n_neg);
+        if a == b {
+            diagnostics.push(LintDiagnostic {
+                code: "VOLTAGE_LOOP".to_string(),
+                severity: "error".to_string(),
+                message: format!(
+                    "Voltage source '{}' is shorted to itself on node '{}'.",
+                    id, n_pos
+                ),
+                target_type: "component".to_string(),
+                target_id: Some(id.to_string()),
+                node: Some(n_pos.to_string()),
+                line: None,
+            });
+        } else if !uf.union(&a, &b) {
+            diagnostics.push(LintDiagnostic {
+                code: "VOLTAGE_LOOP".to_string(),
+                severity: "error".to_string(),
+                message: format!(
+                    "Voltage source '{}' forms a voltage-source loop between '{}' and '{}'.",
+                    id, n_pos, n_neg
+                ),
+                target_type: "component".to_string(),
+                target_id: Some(id.to_string()),
+                node: None,
+                line: None,
+            });
+        }
+    }
+
+    diagnostics
+}
+
+fn numeric_param_keys_for_electrical(comp_type: &str) -> &'static [&'static str] {
+    match comp_type {
+        "Resistor" => &["r", "R"],
+        "Inductor" => &["l", "L", "i_init", "I_init"],
+        "Capacitor" => &["c", "C", "v_init", "V_init"],
+        "DCSource" => &["v", "V"],
+        "IdealSwitch" | "MOSFET" | "IGBT" => &[
+            "r_on", "Ron", "ron", "r_off", "Roff", "roff", "freq", "Freq", "duty", "Duty", "phase",
+            "Phase",
+        ],
+        "IdealDiode" => &["r_on", "Ron", "ron", "r_off", "Roff", "roff", "v_f", "Vf", "vf"],
+        "PWMGate" => &["Freq", "freq", "Duty", "duty", "Phase", "phase"],
+        "SimControl" => &["dt", "dt_max", "DT", "T_total", "t_total", "t_stop", "T_stop"],
+        _ => &[],
+    }
+}
+
+fn normalize_node(n: &str) -> String {
+    if is_ground_node(n) {
+        "gnd".to_string()
+    } else {
+        n.to_string()
+    }
+}
+
+fn check_positive_param(
+    diagnostics: &mut Vec<LintDiagnostic>,
+    comp: &ElectricalComponent,
+    keys: &[&str],
+) {
+    match comp.param_f64(keys) {
+        Some(v) if v.is_finite() && v > 0.0 => {}
+        Some(v) => diagnostics.push(LintDiagnostic {
+            code: "INVALID_PARAM".to_string(),
+            severity: "error".to_string(),
+            message: format!(
+                "Component '{}' has invalid parameter '{}' ({}): must be > 0.",
+                comp.id, keys[0], v
+            ),
+            target_type: "component".to_string(),
+            target_id: Some(comp.id.clone()),
+            node: None,
+            line: None,
+        }),
+        None => diagnostics.push(LintDiagnostic {
+            code: "INVALID_PARAM".to_string(),
+            severity: "error".to_string(),
+            message: format!(
+                "Component '{}' is missing required parameter '{}'.",
+                comp.id, keys[0]
+            ),
+            target_type: "component".to_string(),
+            target_id: Some(comp.id.clone()),
+            node: None,
+            line: None,
+        }),
+    }
+}
+
+#[derive(Default)]
+struct UnionFind {
+    parent: HashMap<String, String>,
+}
+
+impl UnionFind {
+    fn find(&mut self, x: &str) -> String {
+        if !self.parent.contains_key(x) {
+            self.parent.insert(x.to_string(), x.to_string());
+            return x.to_string();
+        }
+        let p = self.parent[x].clone();
+        if p == x {
+            return p;
+        }
+        let root = self.find(&p);
+        self.parent.insert(x.to_string(), root.clone());
+        root
+    }
+
+    fn union(&mut self, a: &str, b: &str) -> bool {
+        let ra = self.find(a);
+        let rb = self.find(b);
+        if ra == rb {
+            return false;
+        }
+        self.parent.insert(ra, rb);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{Layout, ParamValue, SimulationConfig};
+
+    fn base_circuit(electrical: Vec<ElectricalComponent>) -> CircuitFile {
+        CircuitFile {
+            schema_version: "0.2".to_string(),
+            simulation: SimulationConfig {
+                dt_max: 1e-6,
+                t_stop: 1e-3,
+                solver: "backward_euler".to_string(),
+            },
+            electrical,
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec![],
+        }
+    }
+
+    #[test]
+    fn test_no_ground_detected() {
+        let mut p = BTreeMap::new();
+        p.insert("r".to_string(), ParamValue::from(10.0));
+        let c = base_circuit(vec![ElectricalComponent {
+            id: "R1".into(),
+            comp_type: "Resistor".into(),
+            nodes: vec!["n1".into(), "n2".into()],
+            gate: None,
+            params: p,
+        }]);
+        let diags = lint_circuit(&c);
+        assert!(diags.iter().any(|d| d.code == "NO_GROUND"));
+    }
+
+    #[test]
+    fn test_floating_node_detected() {
+        let mut pv = BTreeMap::new();
+        pv.insert("v".to_string(), ParamValue::from(12.0));
+        let mut pr = BTreeMap::new();
+        pr.insert("r".to_string(), ParamValue::from(10.0));
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: pv,
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "dangling".into()],
+                gate: None,
+                params: pr,
+            },
+        ]);
+        let diags = lint_circuit(&c);
+        assert!(diags
+            .iter()
+            .any(|d| d.code == "FLOATING_NODE" && d.node.as_deref() == Some("dangling")));
+    }
+
+    #[test]
+    fn test_floating_node_reports_component_id() {
+        // Removing MOSFET S1 leaves V1's `vin` node floating
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "GND1".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+        ]);
+        let diags = lint_circuit(&c);
+        let d = diags
+            .iter()
+            .find(|d| d.code == "FLOATING_NODE")
+            .expect("Expected FLOATING_NODE diagnostic");
+        assert_eq!(d.target_type, "component");
+        assert_eq!(d.target_id.as_deref(), Some("V1"));
+        assert_eq!(d.node.as_deref(), Some("vin"));
+        assert!(d.message.contains("V1"));
+    }
+
+    #[test]
+    fn test_voltage_loop_detected() {
+        let mut pv = BTreeMap::new();
+        pv.insert("v".to_string(), ParamValue::from(12.0));
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: pv.clone(),
+            },
+            ElectricalComponent {
+                id: "V2".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: pv,
+            },
+        ]);
+        let diags = lint_circuit(&c);
+        assert!(diags
+            .iter()
+            .any(|d| d.code == "VOLTAGE_LOOP" && d.target_id.as_deref() == Some("V2")));
+    }
+
+    #[test]
+    fn test_invalid_param_detected() {
+        let mut pr = BTreeMap::new();
+        pr.insert("r".to_string(), ParamValue::from(-5.0));
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["n1".into(), "gnd".into()],
+                gate: None,
+                params: pr,
+            },
+            ElectricalComponent {
+                id: "GND1".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+        ]);
+        let diags = lint_circuit(&c);
+        assert!(diags
+            .iter()
+            .any(|d| d.code == "INVALID_PARAM" && d.target_id.as_deref() == Some("R1")));
+    }
+
+    #[test]
+    fn test_timestep_too_coarse_vs_fsw() {
+        let make_sw_circuit = |dt_max: f64| CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max,
+                t_stop: 0.02,
+                solver: "backward_euler".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "S1".into(),
+                    comp_type: "IdealSwitch".into(),
+                    nodes: vec!["vin".into(), "sw".into()],
+                    gate: Some("pwm".into()),
+                    params: [
+                        ("freq".into(), ParamValue::from(20_000.0)),
+                        ("duty".into(), ParamValue::from(0.5)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["sw".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec![],
+        };
+
+        // dt_max = 100us > 1/(10*20kHz) = 5us -> error
+        let err_res = lint_circuit_result(&make_sw_circuit(1e-4));
+        assert!(!err_res.valid);
+        assert!(err_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "TIMESTEP_TOO_COARSE" && d.severity == "error"));
+
+        // dt_max = 4us in (2.5us, 5us] -> warning, still valid
+        let warn_res = lint_circuit_result(&make_sw_circuit(4e-6));
+        assert!(warn_res.valid);
+        assert!(warn_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "TIMESTEP_TOO_COARSE" && d.severity == "warning"));
+
+        // dt_max = 1us <= 2.5us -> clean
+        let ok_res = lint_circuit_result(&make_sw_circuit(1e-6));
+        assert!(ok_res.valid);
+        assert!(ok_res.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn test_timestep_too_fine() {
+        let mut c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+        ]);
+        c.simulation.dt_max = 1e-10; // 0.1 ns < 1 ns
+        c.simulation.t_stop = 1e-6;
+        let res = lint_circuit_result(&c);
+        assert!(!res.valid);
+        assert!(res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "TIMESTEP_TOO_FINE" && d.severity == "error"));
+    }
+
+    #[test]
+    fn test_too_many_steps() {
+        let mut c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+        ]);
+        c.simulation.dt_max = 1e-6;
+        c.simulation.t_stop = 10.0; // 10,000,000 steps > 2,000,000
+        let res = lint_circuit_result(&c);
+        assert!(!res.valid);
+        assert!(res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "TOO_MANY_STEPS" && d.severity == "error"));
+    }
+
+    #[test]
+    fn test_algebraic_loop_and_unknown_signal_linter() {
+        use crate::schema::ControlBlockDef;
+
+        let mut c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+        ]);
+        c.controls = vec![
+            ControlBlockDef {
+                id: "G1".into(),
+                block_type: "Gain".into(),
+                inputs: vec!["b_out".into()],
+                out: "a_out".into(),
+                params: [("k".into(), ParamValue::from(1.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "S1".into(),
+                block_type: "Sum".into(),
+                inputs: vec!["a_out".into(), "missing_sig".into()],
+                out: "b_out".into(),
+                params: BTreeMap::new(),
+            },
+        ];
+
+        let res = lint_circuit_result(&c);
+        assert!(!res.valid);
+        assert!(res.diagnostics.iter().any(|d| d.code == "ALGEBRAIC_LOOP"));
+        assert!(res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "UNKNOWN_CONTROL_SIGNAL" && d.node.as_deref() == Some("missing_sig")));
+    }
+
+    #[test]
+    fn test_diff_voltage_probe_lint_no_false_positive_and_invalid_pins() {
+        let mut c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "mid".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R2".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["mid".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            // Valid DiffVoltageProbe referencing nodes (even an isolated label "aux" must not trigger FLOATING_NODE)
+            ElectricalComponent {
+                id: "VD1".into(),
+                comp_type: "DiffVoltageProbe".into(),
+                nodes: vec!["vin".into(), "mid".into()],
+                gate: None,
+                params: [("Name".into(), ParamValue::from("V(R1)"))]
+                    .into_iter()
+                    .collect(),
+            },
+        ]);
+        let ok = lint_circuit_result(&c);
+        assert!(ok.valid, "Valid DiffVoltageProbe should pass lint: {:?}", ok.diagnostics);
+        assert!(ok.diagnostics.is_empty());
+
+        // Missing/empty negative pin -> INVALID_PROBE warning (no crash, no FLOATING_NODE)
+        c.electrical.push(ElectricalComponent {
+            id: "VD_bad".into(),
+            comp_type: "DiffVoltageProbe".into(),
+            nodes: vec!["vin".into(), "".into()],
+            gate: None,
+            params: BTreeMap::new(),
+        });
+        let warn = lint_circuit_result(&c);
+        assert!(warn.valid);
+        assert!(warn
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "INVALID_PROBE" && d.target_id.as_deref() == Some("VD_bad")));
+    }
+
+    #[test]
+    fn test_multiple_ground_symbols_allowed() {
+        use crate::solver::run_simulation;
+
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "Vp".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vpos".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vpos".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(12.0))].into_iter().collect(),
+            },
+            // Two separate Ground symbols tied to the same "gnd" reference node
+            ElectricalComponent {
+                id: "GND1".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+            ElectricalComponent {
+                id: "GND2".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+        ]);
+
+        let lint = lint_circuit_result(&c);
+        assert!(
+            lint.valid && lint.diagnostics.is_empty(),
+            "Multiple Ground symbols on 'gnd' must be allowed, got: {:?}",
+            lint.diagnostics
+        );
+        let sim = run_simulation(&c).expect("Solver should succeed with multiple Ground symbols");
+        assert!(!sim.time.is_empty());
+    }
+
+    #[test]
+    fn test_non_numeric_and_empty_params_detected() {
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from("abc"))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(""))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "S1".into(),
+                comp_type: "IdealSwitch".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [
+                    ("freq".into(), ParamValue::from("bad_hz")),
+                    ("duty".into(), ParamValue::from("")),
+                ]
+                .into_iter()
+                .collect(),
+            },
+            ElectricalComponent {
+                id: "GND1".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+        ]);
+
+        let res = lint_circuit_result(&c);
+        assert!(!res.valid);
+        for target in ["V1", "R1", "S1"] {
+            assert!(
+                res.diagnostics
+                    .iter()
+                    .any(|d| d.code == "INVALID_PARAM"
+                        && d.severity == "error"
+                        && d.target_id.as_deref() == Some(target)),
+                "Expected INVALID_PARAM error for {}, got: {:?}",
+                target,
+                res.diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn test_undriven_switch_gate_warning() {
+        use crate::schema::ControlBlockDef;
+
+        // 1. Switch without gate and without duty > 0 -> UNDRIVEN_SWITCH_GATE warning
+        let c_undriven = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "S1".into(),
+                comp_type: "IdealSwitch".into(),
+                nodes: vec!["vin".into(), "sw".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["sw".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "GND1".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+        ]);
+        let r_warn = lint_circuit_result(&c_undriven);
+        assert!(r_warn.valid, "UNDRIVEN_SWITCH_GATE must be a warning");
+        assert!(
+            r_warn.diagnostics.iter().any(|d| {
+                d.code == "UNDRIVEN_SWITCH_GATE"
+                    && d.severity == "warning"
+                    && d.target_id.as_deref() == Some("S1")
+            }),
+            "Expected UNDRIVEN_SWITCH_GATE warning, got: {:?}",
+            r_warn.diagnostics
+        );
+
+        // 2. Switch with dangling gate name (not produced by controls/mcu/PWMGate) and duty=0 -> warning
+        let mut c_dangling = c_undriven.clone();
+        c_dangling.electrical[1].gate = Some("unconnected_gate".into());
+        let r_dangling = lint_circuit_result(&c_dangling);
+        assert!(r_dangling.diagnostics.iter().any(|d| {
+            d.code == "UNDRIVEN_SWITCH_GATE" && d.target_id.as_deref() == Some("S1")
+        }));
+
+        // 3. Switch driven by a control block output -> no warning
+        let mut c_ctrl = c_undriven.clone();
+        c_ctrl.electrical[1].gate = Some("g_cmd".into());
+        c_ctrl.controls.push(ControlBlockDef {
+            id: "C1".into(),
+            block_type: "Constant".into(),
+            inputs: vec![],
+            out: "g_cmd".into(),
+            params: [("value".into(), ParamValue::from(1.0))].into_iter().collect(),
+        });
+        let r_ctrl = lint_circuit_result(&c_ctrl);
+        assert!(
+            !r_ctrl.diagnostics.iter().any(|d| d.code == "UNDRIVEN_SWITCH_GATE"),
+            "Driven switch must not trigger UNDRIVEN_SWITCH_GATE, got: {:?}",
+            r_ctrl.diagnostics
+        );
+
+        // 4. Switch with explicit duty > 0 -> no warning
+        let mut c_duty = c_undriven;
+        c_duty.electrical[1]
+            .params
+            .insert("duty".into(), ParamValue::from(0.5));
+        let r_duty = lint_circuit_result(&c_duty);
+        assert!(
+            !r_duty.diagnostics.iter().any(|d| d.code == "UNDRIVEN_SWITCH_GATE"),
+            "Switch with duty > 0 must not trigger UNDRIVEN_SWITCH_GATE, got: {:?}",
+            r_duty.diagnostics
+        );
+    }
+}

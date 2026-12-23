@@ -1,0 +1,83 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 10e-6,
+    "t_stop": 0.06,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    { "id": "Vp", "type": "DCSource", "nodes": ["vpos", "gnd"], "params": { "v": 200.0 } },
+    { "id": "Vn", "type": "DCSource", "nodes": ["gnd", "vneg"], "params": { "v": 200.0 } },
+    { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} },
+    { "id": "Sa_hi", "type": "IdealSwitch", "nodes": ["vpos", "va"], "gate": "ga_hi", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sa_lo", "type": "IdealSwitch", "nodes": ["va", "vneg"], "gate": "ga_lo", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sb_hi", "type": "IdealSwitch", "nodes": ["vpos", "vb"], "gate": "gb_hi", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sb_lo", "type": "IdealSwitch", "nodes": ["vb", "vneg"], "gate": "gb_lo", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sc_hi", "type": "IdealSwitch", "nodes": ["vpos", "vc"], "gate": "gc_hi", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sc_lo", "type": "IdealSwitch", "nodes": ["vc", "vneg"], "gate": "gc_lo", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "La", "type": "Inductor", "nodes": ["va", "la_r"], "params": { "l": 20e-3 } },
+    { "id": "Ra", "type": "Resistor", "nodes": ["la_r", "gnd"], "params": { "r": 10.0 } },
+    { "id": "Lb", "type": "Inductor", "nodes": ["vb", "lb_r"], "params": { "l": 20e-3 } },
+    { "id": "Rb", "type": "Resistor", "nodes": ["lb_r", "gnd"], "params": { "r": 10.0 } },
+    { "id": "Lc", "type": "Inductor", "nodes": ["vc", "lc_r"], "params": { "l": 20e-3 } },
+    { "id": "Rc", "type": "Resistor", "nodes": ["lc_r", "gnd"], "params": { "r": 10.0 } }
+  ],
+  "controls": [
+    { "id": "SinA", "type": "SineSource", "in": [], "out": "ref_a", "params": { "amp": 0.8, "freq": 50.0, "phase_deg": 0.0 } },
+    { "id": "SinB", "type": "SineSource", "in": [], "out": "ref_b", "params": { "amp": 0.8, "freq": 50.0, "phase_deg": -120.0 } },
+    { "id": "SinC", "type": "SineSource", "in": [], "out": "ref_c", "params": { "amp": 0.8, "freq": 50.0, "phase_deg": -240.0 } },
+    { "id": "PwmA_hi", "type": "PWM", "in": ["ref_a"], "out": "ga_hi", "params": { "freq": 5000.0, "carrier_min": -1.0, "carrier_max": 1.0 } },
+    { "id": "PwmA_lo", "type": "PWM", "in": ["ref_a"], "out": "ga_lo", "params": { "freq": 5000.0, "carrier_min": -1.0, "carrier_max": 1.0, "invert": 1.0 } },
+    { "id": "PwmB_hi", "type": "PWM", "in": ["ref_b"], "out": "gb_hi", "params": { "freq": 5000.0, "carrier_min": -1.0, "carrier_max": 1.0 } },
+    { "id": "PwmB_lo", "type": "PWM", "in": ["ref_b"], "out": "gb_lo", "params": { "freq": 5000.0, "carrier_min": -1.0, "carrier_max": 1.0, "invert": 1.0 } },
+    { "id": "PwmC_hi", "type": "PWM", "in": ["ref_c"], "out": "gc_hi", "params": { "freq": 5000.0, "carrier_min": -1.0, "carrier_max": 1.0 } },
+    { "id": "PwmC_lo", "type": "PWM", "in": ["ref_c"], "out": "gc_lo", "params": { "freq": 5000.0, "carrier_min": -1.0, "carrier_max": 1.0, "invert": 1.0 } }
+  ],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "Vp": { "x": 100, "y": 160, "rot": 0, "display": ["v"] },
+      "Vn": { "x": 100, "y": 280, "rot": 0, "display": ["v"] },
+      "GND1": { "x": 60, "y": 240, "rot": 0, "display": [] },
+      "Sa_hi": { "x": 220, "y": 140, "rot": 90, "display": [] },
+      "Sa_lo": { "x": 220, "y": 280, "rot": 90, "display": [] },
+      "Sb_hi": { "x": 320, "y": 140, "rot": 90, "display": [] },
+      "Sb_lo": { "x": 320, "y": 280, "rot": 90, "display": [] },
+      "Sc_hi": { "x": 420, "y": 140, "rot": 90, "display": [] },
+      "Sc_lo": { "x": 420, "y": 280, "rot": 90, "display": [] },
+      "La": { "x": 540, "y": 160, "rot": 0, "display": ["l"] },
+      "Ra": { "x": 640, "y": 160, "rot": 90, "display": ["r"] },
+      "Lb": { "x": 540, "y": 220, "rot": 0, "display": ["l"] },
+      "Rb": { "x": 640, "y": 220, "rot": 90, "display": ["r"] },
+      "Lc": { "x": 540, "y": 280, "rot": 0, "display": ["l"] },
+      "Rc": { "x": 640, "y": 280, "rot": 90, "display": ["r"] }
+    },
+    "wires": [
+      { "id": "w_vpos", "node": "vpos", "points": [[100, 120], [100, 80], [420, 80], [420, 100]] },
+      { "id": "w_vpos_a", "node": "vpos", "points": [[220, 80], [220, 100]] },
+      { "id": "w_vpos_b", "node": "vpos", "points": [[320, 80], [320, 100]] },
+      { "id": "w_vneg", "node": "vneg", "points": [[100, 320], [100, 360], [420, 360], [420, 320]] },
+      { "id": "w_vneg_a", "node": "vneg", "points": [[220, 320], [220, 360]] },
+      { "id": "w_vneg_b", "node": "vneg", "points": [[320, 320], [320, 360]] },
+      { "id": "w_gnd_mid", "node": "gnd", "points": [[100, 200], [100, 240]] },
+      { "id": "w_gnd_pin", "node": "gnd", "points": [[60, 220], [100, 220]] },
+      { "id": "w_leg_a", "node": "va", "points": [[220, 180], [220, 240]] },
+      { "id": "w_leg_b", "node": "vb", "points": [[320, 180], [320, 240]] },
+      { "id": "w_leg_c", "node": "vc", "points": [[420, 180], [420, 240]] },
+      { "id": "w_va_la", "node": "va", "points": [[220, 200], [480, 200], [480, 160], [500, 160]] },
+      { "id": "w_vb_lb", "node": "vb", "points": [[320, 220], [500, 220]] },
+      { "id": "w_vc_lc", "node": "vc", "points": [[420, 240], [480, 240], [480, 280], [500, 280]] },
+      { "id": "w_la_ra", "node": "la_r", "points": [[580, 160], [600, 160]] },
+      { "id": "w_lb_rb", "node": "lb_r", "points": [[580, 220], [600, 220]] },
+      { "id": "w_lc_rc", "node": "lc_r", "points": [[580, 280], [600, 280]] },
+      { "id": "w_neut", "node": "gnd", "points": [[680, 160], [680, 280], [680, 380], [60, 380], [60, 220]] }
+    ],
+    "labels": [
+      { "id": "lb_va", "node": "va", "x": 460, "y": 200, "rot": 0 },
+      { "id": "lb_vb", "node": "vb", "x": 460, "y": 220, "rot": 0 },
+      { "id": "lb_vc", "node": "vc", "x": 460, "y": 240, "rot": 0 }
+    ]
+  },
+  "probes": ["I(La)", "I(Lb)", "I(Lc)", "V(va)"]
+}

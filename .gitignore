@@ -1,0 +1,24 @@
+# Build artifacts
+target/
+apps/esim-desktop/src-tauri/target/
+dist/
+*.exe
+*.msi
+*.dll
+*.so
+*.dylib
+!apps/esim-desktop/src-tauri/icons/**
+
+# Dependencies & caches
+node_modules/
+.vite/
+__pycache__/
+*.py[cod]
+
+# Internal working notes & QA drafts (excluded from public repo)
+Note/
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log

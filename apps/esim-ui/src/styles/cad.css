@@ -1,0 +1,1501 @@
+/* =====================================================================
+   CLASSIC PSIM LIGHT CAD THEME & DARK CAD THEME VARIABLES
+   ===================================================================== */
+:root {
+  --ui-bg: #f0f0f0;
+  --ui-bg-alt: #e6e6e6;
+  --ui-panel: #f5f5f5;
+  --ui-hover: #dce6f4;
+  --ui-active: #c2d8f2;
+  --ui-active-border: #336699;
+  --ui-border: #c0c0c0;
+  --ui-border-dark: #8c8c8c;
+  --ui-text: #111111;
+  --ui-text-muted: #555555;
+  --ui-input-bg: #ffffff;
+
+  --sheet-bg: #ffffff;
+  --grid-dot: #c8c8c8;
+  --sym-stroke: #000080;
+  --sym-accent: #003399;
+  --sym-fill: #ffffff;
+  --sym-text: #000000;
+  --sym-param: #005500;
+  --wire-stroke: #000080;
+  --junction-fill: #cc0000;
+  --select-stroke: #0066cc;
+  --select-fill: rgba(0, 102, 204, 0.08);
+  --probe-color: #cc0000;
+
+  --simview-bg: #ffffff;
+  --simview-grid: #dcdcdc;
+  --simview-axis: #333333;
+  --simview-text: #111111;
+}
+
+body.dark-cad,
+.theme-dark {
+  --ui-bg: #25252b;
+  --ui-bg-alt: #1e1e24;
+  --ui-panel: #2b2b33;
+  --ui-hover: #383c4a;
+  --ui-active: #2e4a6b;
+  --ui-active-border: #4da6ff;
+  --ui-border: #3e3e4a;
+  --ui-border-dark: #525260;
+  --ui-text: #e6e6eb;
+  --ui-text-muted: #9a9aa8;
+  --ui-input-bg: #18181d;
+
+  --sheet-bg: #141418;
+  --grid-dot: #333340;
+  --sym-stroke: #66b2ff;
+  --sym-accent: #80c0ff;
+  --sym-fill: #141418;
+  --sym-text: #e2e8f0;
+  --sym-param: #66d98a;
+  --wire-stroke: #5cd65c;
+  --junction-fill: #ff4d4d;
+  --select-stroke: #4da6ff;
+  --select-fill: rgba(77, 166, 255, 0.14);
+  --probe-color: #ff6666;
+
+  --simview-bg: #121216;
+  --simview-grid: #2a2a35;
+  --simview-axis: #9a9aa8;
+  --simview-text: #e6e6eb;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  border-radius: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+  font-size: 12px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: 12px;
+  background: var(--ui-input-bg);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-dark);
+  padding: 2px 5px;
+  outline: none;
+  user-select: text;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--ui-active-border);
+}
+
+/* =====================================================================
+   APP SHELL LAYOUT (100vh STRICT)
+   ===================================================================== */
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+
+/* 1. Top Menu Bar (24px) */
+#menubar {
+  height: 24px;
+  background: var(--ui-bg);
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  flex-shrink: 0;
+  z-index: 40;
+}
+
+.menu-left {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.menu-item {
+  position: relative;
+  padding: 0 8px;
+  height: 22px;
+  line-height: 22px;
+  cursor: default;
+  font-size: 12px;
+  color: var(--ui-text);
+}
+
+.menu-item:hover,
+.menu-item.open {
+  background: var(--ui-hover);
+  outline: 1px solid var(--ui-active-border);
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: 22px;
+  left: 0;
+  min-width: 215px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border-dark);
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.2);
+  padding: 2px 0;
+  z-index: 100;
+}
+
+.menu-action {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--ui-text);
+}
+
+.menu-action:hover {
+  background: var(--ui-active);
+}
+
+.menu-shortcut {
+  color: var(--ui-text-muted);
+  font-size: 11px;
+  margin-left: 16px;
+}
+
+.menu-sep {
+  height: 1px;
+  background: var(--ui-border);
+  margin: 2px 0;
+}
+
+#engine-badge {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  padding: 1px 7px;
+  border: 1px solid var(--ui-border-dark);
+  background: var(--ui-bg-alt);
+  color: var(--ui-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#engine-badge:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1a8f3c;
+  display: inline-block;
+}
+
+.status-dot.wasm {
+  background: #d97706;
+}
+
+/* 2. Main Icon Toolbar (30px) */
+#toolbar {
+  height: 30px;
+  background: var(--ui-bg);
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  gap: 2px;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.tb-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ui-text);
+  flex-shrink: 0;
+}
+
+.tb-btn:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+.tb-btn.active {
+  background: var(--ui-active);
+  border-color: var(--ui-active-border);
+}
+
+.tb-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-border-dark);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+/* 3. Document Tab Bar (24px) */
+#tabbar {
+  height: 24px;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: flex-end;
+  padding: 0 4px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.doc-tab {
+  height: 21px;
+  padding: 0 6px 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  border-bottom: none;
+  font-size: 11px;
+  cursor: pointer;
+  color: var(--ui-text-muted);
+}
+
+.doc-tab.active {
+  background: var(--sheet-bg);
+  color: var(--ui-text);
+  font-weight: 600;
+  border-top: 2px solid var(--ui-active-border);
+  height: 22px;
+  margin-bottom: -1px;
+  z-index: 2;
+}
+
+.doc-tab-close {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.doc-tab-close:hover {
+  background: #cc0000;
+  color: #ffffff;
+}
+
+.doc-tab-add {
+  height: 20px;
+  width: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font-weight: bold;
+  color: var(--ui-text-muted);
+}
+
+.doc-tab-add:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-border-dark);
+  color: var(--ui-text);
+}
+
+/* 4. Main 3-Pane Workspace */
+#workspace {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  position: relative;
+}
+
+/* Left Dock: Library Browser */
+#left-dock {
+  width: 200px;
+  background: var(--ui-panel);
+  border-right: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.dock-header {
+  height: 22px;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dock-close {
+  cursor: pointer;
+  padding: 0 4px;
+  color: var(--ui-text-muted);
+}
+
+.dock-close:hover {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+
+#lib-search {
+  margin: 4px;
+  width: calc(100% - 8px);
+  height: 22px;
+  font-size: 11px;
+}
+
+#lib-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 0;
+  font-size: 11px;
+}
+
+.tree-cat-header {
+  padding: 3px 6px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--ui-bg);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.tree-cat-header:hover {
+  background: var(--ui-hover);
+}
+
+.tree-items {
+  padding: 2px 0;
+}
+
+.tree-items.collapsed {
+  display: none;
+}
+
+.tree-item {
+  padding: 3px 8px 3px 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tree-item:hover {
+  background: var(--ui-hover);
+}
+
+.tree-item.active {
+  background: var(--ui-active);
+  font-weight: 600;
+}
+
+.tree-prefix {
+  color: var(--ui-text-muted);
+  font-size: 10px;
+}
+
+/* Center Canvas Column */
+#center-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+}
+
+#canvas-wrap {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: var(--sheet-bg);
+}
+
+#schematic-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: default;
+}
+
+#schematic-canvas.mode-wire,
+#schematic-canvas.mode-stamp {
+  cursor: crosshair;
+}
+
+#schematic-canvas.mode-pan {
+  cursor: grabbing;
+}
+
+/* Right Dock: MCU Code & JSON v0.2 */
+#right-dock {
+  width: 310px;
+  background: var(--ui-panel);
+  border-left: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.rdock-tabs {
+  display: flex;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.rdock-tab {
+  flex: 1;
+  height: 24px;
+  line-height: 24px;
+  text-align: center;
+  font-size: 11px;
+  cursor: pointer;
+  border-right: 1px solid var(--ui-border);
+  color: var(--ui-text-muted);
+}
+
+.rdock-tab.active {
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-weight: 600;
+  border-bottom: 2px solid var(--ui-active-border);
+}
+
+.rdock-pane {
+  flex: 1;
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rdock-pane.active {
+  display: flex;
+}
+
+#mcu-editor {
+  flex: 1;
+  width: 100%;
+  border: none;
+  resize: none;
+  padding: 6px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  background: var(--ui-input-bg);
+  color: var(--ui-text);
+}
+
+#serial-monitor {
+  height: 110px;
+  border-top: 1px solid var(--ui-border);
+  background: #111115;
+  color: #66e085;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  padding: 4px 6px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+#json-view {
+  flex: 1;
+  padding: 6px;
+  overflow: auto;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: pre;
+  background: var(--ui-input-bg);
+  color: var(--ui-text);
+  user-select: text;
+}
+
+/* 5. ICONIC PSIM BOTTOM ELEMENT BAR (38px+) with responsive horizontal scroll arrows (BUG-07) */
+#element-bar-wrap {
+  display: flex;
+  align-items: stretch;
+  background: var(--ui-bg);
+  border-top: 1px solid var(--ui-border);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.el-scroll-btn {
+  width: 18px;
+  border: none;
+  border-right: 1px solid var(--ui-border);
+  background: var(--ui-bg-alt);
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.el-scroll-btn:last-child {
+  border-right: none;
+  border-left: 1px solid var(--ui-border);
+}
+
+.el-scroll-btn:hover {
+  background: var(--ui-hover);
+  color: var(--ui-active-border);
+}
+
+#element-bar {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  background: var(--ui-bg);
+  display: flex;
+  align-items: center;
+  padding: 3px 4px;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+#element-bar::-webkit-scrollbar {
+  height: 6px;
+}
+
+#element-bar::-webkit-scrollbar-track {
+  background: var(--ui-bg-alt);
+}
+
+#element-bar::-webkit-scrollbar-thumb {
+  background: var(--ui-border-dark);
+}
+
+.el-btn {
+  height: 32px;
+  min-width: 34px;
+  padding: 2px 4px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-panel);
+  cursor: pointer;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  flex-shrink: 0;
+  color: var(--ui-text);
+}
+
+.el-btn:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+.el-btn.active {
+  background: var(--ui-active);
+  border-color: var(--ui-active-border);
+  box-shadow: inset 0 0 0 1px var(--ui-active-border);
+}
+
+.el-btn svg {
+  width: 22px;
+  height: 16px;
+  display: block;
+}
+
+.el-btn span {
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Inline Mini SVG Symbol Classes (Bottom Element Bar) */
+.comp-stroke {
+  stroke: var(--sym-stroke);
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.comp-fill {
+  stroke: var(--sym-stroke);
+  fill: var(--sym-fill);
+  stroke-width: 1.5;
+}
+
+.comp-solid {
+  fill: var(--sym-stroke);
+  stroke: none;
+}
+
+.comp-label {
+  fill: var(--sym-text);
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-weight: 600;
+}
+
+/* 6. Bottom Status Bar (22px) */
+#statusbar {
+  height: 22px;
+  background: var(--ui-bg-alt);
+  border-top: 1px solid var(--ui-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 8px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+#status-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 6px;
+}
+
+.sb-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: Consolas, "Courier New", monospace;
+  flex-shrink: 0;
+}
+
+.sb-sep {
+  color: var(--ui-border-dark);
+}
+
+/* =====================================================================
+   CLASSIC PSIM FLOATING DIALOGS (Properties & Add/Delete Curves)
+   ===================================================================== */
+.cad-dialog {
+  display: none;
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 330px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border-dark);
+  box-shadow: 3px 4px 12px rgba(0, 0, 0, 0.3);
+  z-index: 200;
+}
+
+.cad-dialog.open {
+  display: block;
+}
+
+.dlg-titlebar {
+  height: 24px;
+  background: #1f4e8c;
+  color: #ffffff;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dlg-close {
+  cursor: pointer;
+  padding: 0 5px;
+  font-weight: bold;
+}
+
+.dlg-close:hover {
+  background: #cc0000;
+}
+
+.dlg-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.prop-row {
+  display: grid;
+  grid-template-columns: 95px 1fr 62px;
+  align-items: center;
+  gap: 6px;
+}
+
+.prop-row label {
+  font-size: 11px;
+  text-align: right;
+}
+
+.prop-disp {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.dlg-footer {
+  padding: 6px 10px;
+  background: var(--ui-bg-alt);
+  border-top: 1px solid var(--ui-border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cad-btn {
+  padding: 3px 12px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border-dark);
+  color: var(--ui-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cad-btn:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+.cad-btn.primary {
+  background: #1f4e8c;
+  color: #ffffff;
+  border-color: #143561;
+}
+
+.cad-btn.primary:hover {
+  background: #2862ad;
+}
+
+/* =====================================================================
+   AUTHENTIC PSIM SIMVIEW WAVEFORM WINDOW
+   ===================================================================== */
+#simview-win {
+  display: none;
+  position: fixed;
+  top: 54px;
+  left: 140px;
+  right: 40px;
+  bottom: 34px;
+  background: var(--ui-panel);
+  border: 2px solid #1f4e8c;
+  box-shadow: 4px 6px 18px rgba(0, 0, 0, 0.35);
+  z-index: 150;
+  flex-direction: column;
+}
+
+#simview-win.open {
+  display: flex;
+}
+
+#simview-win.maximized {
+  top: 24px;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+}
+
+#simview-win.split-mode {
+  top: 52%;
+  left: 200px;
+  right: 0;
+  bottom: 22px;
+}
+
+.sv-toolbar {
+  min-height: 28px;
+  background: var(--ui-bg);
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: center;
+  padding: 3px 6px;
+  gap: 4px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.sv-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-dark);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sv-btn:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+.sv-btn.active {
+  background: var(--ui-active);
+  border-color: var(--ui-active-border);
+  font-weight: 600;
+}
+
+#sv-canvas-wrap {
+  flex: 1;
+  position: relative;
+  background: var(--simview-bg);
+  min-height: 0;
+}
+
+#sv-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+#sv-measure-bar {
+  height: 76px;
+  background: var(--ui-bg-alt);
+  border-top: 1px solid var(--ui-border);
+  overflow-x: auto;
+  flex-shrink: 0;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+}
+
+.sv-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sv-table th,
+.sv-table td {
+  border: 1px solid var(--ui-border);
+  padding: 2px 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sv-table th {
+  background: var(--ui-bg);
+  font-weight: 600;
+  text-align: center;
+}
+
+.sv-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+
+/* Add/Delete Curves Modal */
+#curves-dialog {
+  width: 400px;
+  top: 110px;
+  z-index: 220;
+}
+
+.curves-grid {
+  display: grid;
+  grid-template-columns: 1fr 56px 1fr;
+  gap: 6px;
+  align-items: center;
+}
+
+.curves-list {
+  height: 130px;
+  border: 1px solid var(--ui-border-dark);
+  background: var(--ui-input-bg);
+  overflow-y: auto;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+}
+
+.curve-opt {
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.curve-opt:hover {
+  background: var(--ui-hover);
+}
+
+.curve-opt.sel {
+  background: #1f4e8c;
+  color: #ffffff;
+}
+
+/* Properties Hint & Diagnostics Dialog (Phase 1.1) */
+.prop-hint {
+  margin-left: 101px;
+  margin-top: -4px;
+  font-size: 10px;
+  color: var(--ui-text-muted);
+  font-family: Consolas, "Courier New", monospace;
+}
+
+.prop-error {
+  margin-left: 101px;
+  margin-top: -4px;
+  font-size: 10px;
+  color: #dc2626;
+  font-weight: 600;
+}
+
+input.input-error {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+
+body.dark-cad input.input-error,
+.theme-dark input.input-error {
+  border-color: #f87171;
+  background: #3b1717;
+}
+
+#diag-dialog {
+  width: 480px;
+  top: 86px;
+  z-index: 230;
+}
+
+.diag-titlebar-error {
+  background: #991b1b;
+}
+
+.diag-titlebar-warn {
+  background: #b45309;
+}
+
+.diag-summary {
+  font-size: 11px;
+  color: var(--ui-text);
+  line-height: 1.4;
+}
+
+.diag-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--ui-border-dark);
+  background: var(--ui-input-bg);
+}
+
+.diag-item {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.diag-item:last-child {
+  border-bottom: none;
+}
+
+.diag-item.clickable {
+  cursor: pointer;
+}
+
+.diag-item.clickable:hover {
+  background: var(--ui-hover);
+}
+
+.diag-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diag-code {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  color: #ffffff;
+}
+
+.diag-code.is-error {
+  background: #b91c1c;
+}
+
+.diag-code.is-warn {
+  background: #d97706;
+}
+
+.diag-target {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  color: var(--ui-text-muted);
+}
+
+.diag-msg {
+  font-size: 11.5px;
+  color: var(--ui-text);
+  line-height: 1.35;
+}
+
+/* SIMVIEW Pro: Minimized Bar & Multi-Screen Curves Dialog (Phase 2) */
+#simview-min-bar {
+  position: fixed;
+  left: 208px;
+  bottom: 66px;
+  height: 28px;
+  background: var(--ui-panel);
+  border: 2px solid #1f4e8c;
+  box-shadow: 2px 3px 10px rgba(0, 0, 0, 0.28);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  z-index: 160;
+}
+
+.sv-min-title {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+
+.sv-min-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#curves-dialog {
+  width: 470px;
+}
+
+.curves-screen-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ui-border);
+  flex-wrap: wrap;
+}
+
+.curves-screen-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* SIMVIEW FFT Controls Sub-bar & Y-Axis Dialog (Phase 2.2) */
+.sv-subbar {
+  min-height: 26px;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: center;
+  padding: 2px 6px;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+
+.sv-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+}
+
+.sv-field input {
+  width: 96px;
+  height: 20px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  padding: 1px 4px;
+}
+
+.sv-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+#yaxis-dialog {
+  width: 460px;
+  top: 110px;
+  z-index: 225;
+}
+
+.yaxis-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 1fr 56px;
+  align-items: center;
+  gap: 6px;
+}
+
+.yaxis-label {
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* =====================================================================
+   PHASE 3: MCU CODE EDITOR, PIN MAPPING & SIMVIEW SERIAL MONITOR
+   ===================================================================== */
+.mcu-pins-box {
+  border: 1px solid var(--ui-border-dark);
+  background: var(--ui-input-bg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mcu-pins-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.mcu-pin-row {
+  display: grid;
+  grid-template-columns: 1fr 16px 1fr 22px;
+  align-items: center;
+  gap: 4px;
+}
+
+.code-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.code-cap-banner {
+  background: #fef3c7;
+  color: #92400e;
+  border-bottom: 1px solid #d97706;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+body.dark-cad .code-cap-banner,
+.theme-dark .code-cap-banner {
+  background: #3b2f13;
+  color: #fcd34d;
+  border-bottom-color: #d97706;
+}
+
+.code-toolbar {
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.code-mode-tag {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-toolbar-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.code-toolbar-btns .cad-btn {
+  padding: 1px 6px;
+  font-size: 10.5px;
+}
+
+.code-editor-wrap {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-input-bg);
+}
+
+.code-gutter {
+  width: 34px;
+  flex-shrink: 0;
+  background: var(--ui-bg-alt);
+  border-right: 1px solid var(--ui-border);
+  overflow: hidden;
+  padding: 6px 0;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: right;
+  color: var(--ui-text-muted);
+}
+
+.code-ln {
+  padding: 0 5px 0 2px;
+  height: 16px;
+}
+
+.code-ln.is-error {
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.code-ln.is-focus {
+  outline: 1px solid #facc15;
+}
+
+.code-editor-wrap #mcu-editor {
+  flex: 1;
+  min-width: 0;
+  line-height: 16px;
+  padding: 6px;
+  white-space: pre;
+  overflow-x: auto;
+  overflow-y: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.code-empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 18px;
+  gap: 6px;
+  color: var(--ui-text-muted);
+  background: var(--ui-input-bg);
+  font-size: 11.5px;
+}
+
+.code-error-list {
+  max-height: 76px;
+  overflow-y: auto;
+  background: #fef2f2;
+  color: #991b1b;
+  border-top: 1px solid #dc2626;
+  padding: 4px 6px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+}
+
+body.dark-cad .code-error-list,
+.theme-dark .code-error-list {
+  background: #3b1717;
+  color: #fca5a5;
+}
+
+.code-error-item {
+  margin-bottom: 2px;
+}
+
+/* SIMVIEW Serial / Bus Monitor */
+.sv-serial-panel {
+  height: 128px;
+  border-top: 1px solid var(--ui-border-dark);
+  background: var(--ui-panel);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.sv-serial-head {
+  height: 24px;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sv-serial-title {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sv-serial-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sv-serial-filters select,
+.sv-serial-filters input {
+  height: 19px;
+  font-size: 10.5px;
+  padding: 0 4px;
+}
+
+.sv-serial-filters input {
+  width: 115px;
+}
+
+.sv-serial-list {
+  flex: 1;
+  overflow-y: auto;
+  background: #111115;
+  color: #d4d4d8;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  padding: 2px 0;
+}
+
+.sv-serial-empty {
+  padding: 8px;
+  color: #9ca3af;
+}
+
+.sv-serial-row {
+  padding: 2px 8px;
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sv-serial-row:hover {
+  background: #232836;
+}
+
+.sv-serial-time {
+  color: #60a5fa;
+  min-width: 72px;
+}
+
+.sv-serial-bus {
+  font-weight: 600;
+  min-width: 82px;
+}
+
+.sv-serial-bus.bus-uart {
+  color: #4ade80;
+}
+
+.sv-serial-bus.bus-spi {
+  color: #fbbf24;
+}
+
+.sv-serial-bus.bus-i2c {
+  color: #c084fc;
+}
+
+.sv-serial-bus.bus-can {
+  color: #f87171;
+}
+
+.sv-serial-text {
+  color: #e5e7eb;
+}
+
+/* Custom CAD Tooltip ([UI-TOOLTIP-1]) */
+.cad-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  max-width: 280px;
+  padding: 3px 7px;
+  background: #fffbe6;
+  color: #111111;
+  border: 1px solid #8c8c8c;
+  border-radius: 0;
+  box-shadow: 2px 2px 5px rgba(0, 0, 0, 0.22);
+  font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cad-tooltip.below {
+  transform: translate(-50%, 0);
+}
+
+.cad-tooltip.above {
+  transform: translate(-50%, -100%);
+}
+
+body.dark-cad .cad-tooltip,
+.theme-dark .cad-tooltip {
+  background: #1f2430;
+  color: #f1f5f9;
+  border-color: #4da6ff;
+  box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.48);
+}

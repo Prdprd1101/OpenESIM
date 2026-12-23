@@ -1,0 +1,330 @@
+//! Control Blocks & Topological Sort Execution Engine (Phase 2).
+
+pub mod blocks;
+
+use crate::controls::blocks::{
+    ComparatorBlock, ConstantBlock, GainBlock, IntegratorBlock, PiBlock, PwmBlock, SineSourceBlock,
+    SumBlock,
+};
+use crate::schema::ControlBlockDef;
+use std::collections::{HashMap, HashSet, VecDeque};
+use thiserror::Error;
+
+/// Core trait for all control/math blocks in `esim-core`.
+pub trait ControlBlock: Send + Sync {
+    fn id(&self) -> &str;
+    /// Input signal names (may include a leading `-` sign for `Sum`).
+    fn inputs(&self) -> &[String];
+    /// Output signal name written into the signal bus.
+    fn output(&self) -> &str;
+    /// True if the block's current output depends only on internal state (breaks algebraic loops).
+    fn is_stateful_delay(&self) -> bool {
+        false
+    }
+    /// Evaluate the block for time step `dt` at `time` and return its output value.
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, dt: f64, time: f64) -> f64;
+    /// Reset internal dynamic state (e.g. integrator accumulator).
+    fn reset(&mut self) {}
+    /// Optional next switching/carrier zero-crossing event time strictly inside
+    /// `(current_time, current_time + dt_max]`.
+    fn next_event_time(
+        &self,
+        _current_time: f64,
+        _dt_max: f64,
+        _signals: &HashMap<String, f64>,
+    ) -> Option<f64> {
+        None
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ControlGraphError {
+    #[error("Unsupported control block type '{block_type}' on block '{id}'")]
+    UnsupportedBlock { id: String, block_type: String },
+    #[error("Algebraic loop detected involving control block(s): {}", involved_ids.join(", "))]
+    AlgebraicLoop { involved_ids: Vec<String> },
+    #[error("Duplicate control output signal '{signal}' produced by '{id}'")]
+    DuplicateOutput { id: String, signal: String },
+}
+
+/// Strip optional leading `-` or `+` sign from a control input reference.
+pub fn strip_signal_sign(raw: &str) -> (f64, &str) {
+    let s = raw.trim();
+    if let Some(rest) = s.strip_prefix('-') {
+        (-1.0, rest.trim())
+    } else if let Some(rest) = s.strip_prefix('+') {
+        (1.0, rest.trim())
+    } else {
+        (1.0, s)
+    }
+}
+
+/// Topologically sorted graph of control blocks (Kahn's Algorithm).
+pub struct ControlGraph {
+    blocks: Vec<Box<dyn ControlBlock>>,
+    order: Vec<usize>,
+    output_names: HashSet<String>,
+}
+
+impl ControlGraph {
+    pub fn from_defs(defs: &[ControlBlockDef]) -> Result<Self, ControlGraphError> {
+        let mut blocks: Vec<Box<dyn ControlBlock>> = Vec::with_capacity(defs.len());
+        let mut producer_by_signal: HashMap<String, usize> = HashMap::new();
+        let mut output_names: HashSet<String> = HashSet::new();
+
+        for (idx, def) in defs.iter().enumerate() {
+            let block: Box<dyn ControlBlock> = match def.block_type.as_str() {
+                "Constant" | "Const" => Box::new(ConstantBlock::from_def(def)),
+                "Sum" | "Adder" => Box::new(SumBlock::from_def(def)),
+                "Gain" => Box::new(GainBlock::from_def(def)),
+                "Integrator" | "Int" => Box::new(IntegratorBlock::from_def(def)),
+                "PI" | "PIController" => Box::new(PiBlock::from_def(def)),
+                "Comparator" | "Comp" => Box::new(ComparatorBlock::from_def(def)),
+                "PWM" | "Carrier" | "PWMBlock" => Box::new(PwmBlock::from_def(def)),
+                "SineSource" | "Sine" => Box::new(SineSourceBlock::from_def(def)),
+                other => {
+                    return Err(ControlGraphError::UnsupportedBlock {
+                        id: def.id.clone(),
+                        block_type: other.to_string(),
+                    })
+                }
+            };
+
+            let out_sig = block.output().to_string();
+            if producer_by_signal.insert(out_sig.clone(), idx).is_some() {
+                return Err(ControlGraphError::DuplicateOutput {
+                    id: def.id.clone(),
+                    signal: out_sig,
+                });
+            }
+            output_names.insert(out_sig);
+            blocks.push(block);
+        }
+
+        // Build dependency adjacency list and in-degree counts (Kahn's Algorithm)
+        let n = blocks.len();
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut in_degree: Vec<usize> = vec![0; n];
+
+        for (b_idx, block) in blocks.iter().enumerate() {
+            let mut seen_deps = HashSet::new();
+            for raw_in in block.inputs() {
+                let (_, sig_name) = strip_signal_sign(raw_in);
+                if let Some(&prod_idx) = producer_by_signal.get(sig_name) {
+                    if seen_deps.insert(prod_idx) {
+                        adj[prod_idx].push(b_idx);
+                        in_degree[b_idx] += 1;
+                    }
+                }
+            }
+        }
+
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        for (idx, &deg) in in_degree.iter().enumerate() {
+            if deg == 0 {
+                queue.push_back(idx);
+            }
+        }
+
+        let mut order = Vec::with_capacity(n);
+        let drain_queue = |q: &mut VecDeque<usize>,
+                           ord: &mut Vec<usize>,
+                           in_deg: &mut [usize]| {
+            while let Some(u) = q.pop_front() {
+                ord.push(u);
+                for &v in &adj[u] {
+                    if in_deg[v] > 0 {
+                        in_deg[v] -= 1;
+                        if in_deg[v] == 0 {
+                            q.push_back(v);
+                        }
+                    }
+                }
+            }
+        };
+
+        drain_queue(&mut queue, &mut order, &mut in_degree);
+
+        // If cycles remain, break feedback loops at stateful delay/integrator blocks
+        if order.len() < n {
+            for (idx, block) in blocks.iter().enumerate() {
+                if in_degree[idx] > 0 && block.is_stateful_delay() {
+                    in_degree[idx] = 0;
+                    queue.push_back(idx);
+                }
+            }
+            drain_queue(&mut queue, &mut order, &mut in_degree);
+        }
+
+        if order.len() < n {
+            let involved_ids: Vec<String> = (0..n)
+                .filter(|&i| in_degree[i] > 0)
+                .map(|i| blocks[i].id().to_string())
+                .collect();
+            return Err(ControlGraphError::AlgebraicLoop { involved_ids });
+        }
+
+        Ok(Self {
+            blocks,
+            order,
+            output_names,
+        })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    pub fn has_output(&self, signal: &str) -> bool {
+        self.output_names.contains(signal)
+    }
+
+    pub fn output_names(&self) -> impl Iterator<Item = &str> {
+        self.output_names.iter().map(String::as_str)
+    }
+
+    pub fn reset(&mut self) {
+        for b in &mut self.blocks {
+            b.reset();
+        }
+    }
+
+    /// Evaluate all control blocks in topological order, writing outputs into `signals`.
+    pub fn evaluate_step(&mut self, signals: &mut HashMap<String, f64>, dt: f64, time: f64) {
+        for &idx in &self.order {
+            let val = self.blocks[idx].evaluate(signals, dt, time);
+            let out_name = self.blocks[idx].output().to_string();
+            signals.insert(out_name, val);
+        }
+    }
+
+    /// Earliest discrete event time from any control block (e.g. PWM zero-crossing)
+    /// strictly inside `(current_time, current_time + dt_max]`.
+    pub fn next_event_time(
+        &self,
+        current_time: f64,
+        dt_max: f64,
+        signals: &HashMap<String, f64>,
+    ) -> Option<f64> {
+        self.blocks
+            .iter()
+            .filter_map(|b| b.next_event_time(current_time, dt_max, signals))
+            .fold(None, |acc, t| match acc {
+                Some(best) if best <= t => Some(best),
+                _ => Some(t),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::ParamValue;
+    use std::collections::BTreeMap;
+
+    fn def(id: &str, ty: &str, inputs: &[&str], out: &str, params: &[(&str, f64)]) -> ControlBlockDef {
+        let mut map = BTreeMap::new();
+        for &(k, v) in params {
+            map.insert(k.to_string(), ParamValue::from(v));
+        }
+        ControlBlockDef {
+            id: id.into(),
+            block_type: ty.into(),
+            inputs: inputs.iter().map(|s| s.to_string()).collect(),
+            out: out.into(),
+            params: map,
+        }
+    }
+
+    #[test]
+    fn test_topological_sort_and_all_7_blocks() {
+        // Deliberately supply blocks out of order to verify Kahn's topological sort
+        let defs = vec![
+            def("PWM1", "PWM", &["ctrl_v"], "gate1", &[("freq", 20_000.0)]),
+            def("PI1", "PI", &["scaled_err"], "ctrl_v", &[("kp", 0.5), ("ki", 10.0), ("min", 0.0), ("max", 1.0)]),
+            def("G1", "Gain", &["err_v"], "scaled_err", &[("k", 2.0)]),
+            def("Err", "Sum", &["ref_v", "-vout"], "err_v", &[]),
+            def("Vref", "Constant", &[], "ref_v", &[("value", 12.0)]),
+            def("Int1", "Integrator", &["err_v"], "int_err", &[("ki", 1.0), ("min", -100.0), ("max", 100.0)]),
+            def("Cmp1", "Comparator", &["ref_v", "vout"], "cmp_out", &[]),
+        ];
+
+        let mut graph = ControlGraph::from_defs(&defs).unwrap();
+        let mut sigs = HashMap::new();
+        sigs.insert("vout".into(), 10.0);
+
+        graph.evaluate_step(&mut sigs, 1e-3, 0.0);
+
+        assert!((sigs["ref_v"] - 12.0).abs() < 1e-12);
+        assert!((sigs["err_v"] - 2.0).abs() < 1e-12);
+        assert!((sigs["scaled_err"] - 4.0).abs() < 1e-12);
+        assert!((sigs["cmp_out"] - 1.0).abs() < 1e-12);
+        assert!(sigs["int_err"] > 0.0);
+        // ctrl_v = clamp(0.5*4 + 10*4*1e-3, 0, 1) = 1.0 -> gate1 = 1.0
+        assert!((sigs["ctrl_v"] - 1.0).abs() < 1e-12);
+        assert!((sigs["gate1"] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_algebraic_loop_detected() {
+        // A -> B -> A with no Integrator/Delay
+        let defs = vec![
+            def("A", "Gain", &["sig_b"], "sig_a", &[("k", 1.0)]),
+            def("B", "Sum", &["sig_a"], "sig_b", &[]),
+        ];
+        let err = ControlGraph::from_defs(&defs).err().expect("Expected algebraic loop error");
+        match err {
+            ControlGraphError::AlgebraicLoop { involved_ids } => {
+                assert!(involved_ids.contains(&"A".to_string()));
+                assert!(involved_ids.contains(&"B".to_string()));
+            }
+            other => panic!("Expected AlgebraicLoop, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_integrator_breaks_algebraic_loop() {
+        let defs = vec![
+            def("Sum1", "Sum", &["ref", "-state"], "err", &[]),
+            def("Int1", "Integrator", &["err"], "state", &[("ki", 10.0)]),
+        ];
+        let graph = ControlGraph::from_defs(&defs);
+        assert!(graph.is_ok(), "Integrator should break algebraic loop");
+    }
+
+    #[test]
+    fn test_sine_source_v_amp_and_phase_aliases() {
+        let defs = vec![
+            def(
+                "SIN_VAMP",
+                "SineSource",
+                &[],
+                "s1",
+                &[("v_amp", 0.4), ("freq", 50.0), ("phase", 0.0)],
+            ),
+            def(
+                "SIN_CAPS",
+                "SineSource",
+                &[],
+                "s2",
+                &[("V_amp", 0.6), ("freq", 50.0), ("Phase", 90.0)],
+            ),
+        ];
+        let mut graph = ControlGraph::from_defs(&defs).unwrap();
+        let mut sigs = HashMap::new();
+
+        // t = 0: sin(0) = 0.0, sin(90 deg) = 1.0
+        graph.evaluate_step(&mut sigs, 1e-4, 0.0);
+        assert!((sigs["s1"] - 0.0).abs() < 1e-12);
+        assert!((sigs["s2"] - 0.6).abs() < 1e-12);
+
+        // t = 0.005 (quarter period of 50 Hz): s1 = +0.4, s2 = 0.0
+        graph.evaluate_step(&mut sigs, 1e-4, 0.005);
+        assert!((sigs["s1"] - 0.4).abs() < 1e-12, "got {}", sigs["s1"]);
+        assert!((sigs["s2"] - 0.0).abs() < 1e-12, "got {}", sigs["s2"]);
+
+        // t = 0.015 (three-quarter period of 50 Hz): s1 = -0.4
+        graph.evaluate_step(&mut sigs, 1e-4, 0.015);
+        assert!((sigs["s1"] + 0.4).abs() < 1e-12, "got {}", sigs["s1"]);
+    }
+}
