@@ -1,39 +1,67 @@
 # OpenESIM
 
-[![Version](https://img.shields.io/badge/version-0.9.0-blue.svg)](CHANGELOG.md)
-[![License](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-green.svg)](LICENSE-MIT)
-[![Rust](https://img.shields.io/badge/core-Rust%20MNA-orange.svg)](crates/esim-core)
-[![Tauri](https://img.shields.io/badge/desktop-Tauri%20v2-24C8DB.svg)](apps/esim-desktop)
+[![Download Latest](https://img.shields.io/badge/Download-Windows%20v0.9.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
+[![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE-MIT)
+[![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA-orange?style=for-the-badge&logo=rust)](crates/esim-core)
 
-**OpenESIM** is an open-source, mixed-mode, AI-native **Power Electronics & Control System Simulator** featuring a PSIM-style Desktop EDA CAD interface powered by a headless Rust MNA solver.
+**OpenESIM** is a free, open-source, PSIM-style **Power Electronics & Control System Simulator** powered by a fast headless Rust MNA solver — with built-in schematic editing, SIMVIEW waveform/FFT analysis, closed-loop control blocks, and Arduino/STM32 C++ MCU co-simulation.
+
+---
+
+## Download & Install (For Users — Windows 10 / 11 64-bit)
+
+> **Important:** Do **not** click the green `Code → Download ZIP` button if you just want to run the app (that downloads the source code). Download the ready-to-run installer from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest) instead:
+
+| Package | Best For | How to Run |
+| :--- | :--- | :--- |
+| **`OpenESIM_0.9.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install like any Windows app, then launch **OpenESIM** from Start Menu |
+| **`OpenESIM-v0.9.0-windows-x64-portable.zip`** | No installation / USB | Extract the entire `.zip` folder first, then double-click `esim-desktop.exe` |
+| **`OpenESIM_0.9.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
+
+### First-Time Launch (Windows SmartScreen)
+Because OpenESIM `v0.9.0` is an unsigned open-source pre-release, Windows may show *"Windows protected your PC"* on the first launch:
+1. Click **More info**
+2. Click **Run anyway**
+
+### 3-Step Quick Start
+1. **Launch OpenESIM** — an example Buck Converter circuit opens automatically (or open more via **File → Open Example**, such as *Closed-Loop Buck (PI)* or *3-Phase SPWM Inverter*).
+2. **Press `F8`** (or click the green **Run Simulation** button) to run the Rust MNA solver.
+3. **Inspect waveforms in SIMVIEW** — drag cursors `X1`/`X2` for live `AVG / RMS / Ripple`, toggle **FFT (Linear / dB)**, or export **PNG / SVG / CSV**.
+
+*(Analog, power electronics, and control-block circuits work immediately with nothing else to install. Only MCU C/C++ firmware simulation requires `g++` or `clang++` in `PATH`.)*
 
 ---
 
 ## Key Features
 
-- **Fast Rust MNA Engine (`crates/esim-core`):** Transient simulation using `TR-BDF2` / `Backward Euler`, LU matrix caching, and exact switching event-queue interpolation.
+- **Fast Rust MNA Solver (`crates/esim-core`):** Transient `TR-BDF2` / `Backward Euler`, LU matrix caching, and exact zero-crossing switching interpolation.
 - **Power Electronics & Closed-Loop Control:** DC/AC sources, R/L/C, Ideal Switch/MOSFET/IGBT/Diode, multi-ground schematics, and control blocks (`Constant`, `SineSource`, `Sum`, `Gain`, `Integrator`, `PI`, `Comparator`, `PWM`).
-- **MCU Software-in-the-Loop (SIL):** Co-simulate C/C++ Arduino and STM32 firmware directly with power stages, complete with ADC sensing, synchronized `ShadowPwmGate`, and Serial Monitor logging.
-- **PSIM-Style Schematic Editor & SIMVIEW (`apps/esim-ui`):** Orthogonal wire routing, live pre-simulation Linter, multi-screen waveform viewer, dual `X1`/`X2` cursors with AVG/RMS/Ripple/THD metrics, Linear & dB FFT spectrum, and SVG vector export.
-- **AI-Native Schema v0.2 & CLI (`crates/esim-cli`):** Clean JSON schematic format that separates electrical netlists from `layout`, allowing scripts and AI agents (`scripts/esim_ai_api.py`) to tune parameters and run simulations headlessly without breaking schematic layouts.
+- **MCU Software-in-the-Loop (SIL):** Co-simulate Arduino & STM32 C/C++ firmware with power stages, ADC sensing, synchronized `ShadowPwmGate`, and Serial Monitor logging.
+- **PSIM-Style Schematic Editor & SIMVIEW (`apps/esim-ui`):** Orthogonal wiring, live pre-simulation Linter, multi-screen subplots, dual `X1`/`X2` cursors, Linear/dB FFT, and SVG/PNG/CSV export.
+- **AI-Native Schema v0.2 & Headless CLI (`crates/esim-cli`):** Clean JSON schematic format that separates electrical netlists from `layout`, enabling automated parameter tuning via CLI or Python (`scripts/esim_ai_api.py`).
 
 ---
 
-## Monorepo Structure
+## Known Limitations (v0.9.0)
 
-- `crates/esim-core` — Headless Rust MNA solver, Schema v0.2, pre-simulation linter, metrics/FFT, MCU SIL runtime, and result I/O (zero UI code).
-- `crates/esim-cli` — Command-line runner (`lint`, `run`, `fft`, `set-param`, `add-control`).
+- **MCU SIL Execution:** Compiled user C/C++ firmware runs in-process as an isolated per-instance shared library (`DLL`/`.so`/`.dylib`). Infinite loops or null-pointer dereferences inside user firmware can hang or crash the worker process.
+- **MCU Toolchain Requirement:** Compiling MCU firmware requires `g++` (e.g. MinGW-w64 / MSYS2) or `clang++` in `PATH`.
+- **Communication Buses (`SPI` / `I2C` / `CAN`):** Currently TX-only Bus Monitor hooks logged into `SerialLogEntry` / `.esim.res` (`ESIMRES2`); `esim_spi_transfer` returns `0`.
+- **STM32 Entrypoints:** Use `app_init(void)` and `HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)` with `stm32_hal.h`. `PA0..PA7` support digital input and ADC sensing (`adc_volts[0..7]`).
+
+---
+
+## For Developers (Build from Source)
+
+### Monorepo Structure
+- `crates/esim-core` — Headless Rust MNA solver, Schema v0.2, linter, metrics/FFT, MCU SIL, result I/O (zero UI code).
+- `crates/esim-cli` — Headless CLI (`lint`, `run`, `fft`, `set-param`, `add-control`).
 - `apps/esim-ui` — TypeScript + React + Vite Schematic Editor & SIMVIEW frontend.
-- `apps/esim-desktop` — Tauri v2 desktop shell for native packaging (Windows x64 Portable `.exe`, NSIS, MSI).
-- `examples/` — 1-click example circuits (Buck, Closed-Loop PI Buck, 3-Phase SPWM Inverter, Arduino MCU Buck PID).
-- `scripts/esim_ai_api.py` — Python automation wrapper over `esim-cli`.
+- `apps/esim-desktop` — Tauri v2 desktop wrapper (Windows x64 Portable `.exe`, NSIS, MSI).
+- `examples/` — 1-click example circuits & Arduino firmware (`firmware/buck_pid.cpp`).
+- `scripts/esim_ai_api.py` — Python wrapper over `esim-cli`.
 
----
-
-## Quick Start
-
-### 1. Run Headless Rust Core & CLI (Requires Rust Toolchain)
-
+### Run Rust Core & CLI (Requires Rust)
 ```bash
 cargo test --workspace
 cargo run --release -p esim-cli -- lint examples/buck_converter.esim.json
@@ -41,47 +69,26 @@ cargo run --release -p esim-cli -- run examples/buck_converter.esim.json --json
 cargo run --release -p esim-cli -- fft examples/spwm_inverter_3ph.esim.json "I(La)" --t-start 0.02 --t-end 0.06 --json
 ```
 
-### 2. Preview Frontend UI in Browser (Requires Node.js 20+)
-
+### Preview Web UI (Requires Node.js 20+)
 ```bash
 cd apps/esim-ui
 npm install
 npm run dev
 ```
 
-*(Browser preview mode uses a lightweight mock adapter. For real Rust MNA simulation and native file dialogs, run or build the Tauri desktop app below.)*
-
-### 3. Build Desktop App (`apps/esim-desktop`)
-
+### Build Desktop App (`apps/esim-desktop`)
 ```bash
 cd apps/esim-ui && npm install && cd ../esim-desktop && npm install
 npm run build
 ```
 
-Release artifacts are produced in `apps/esim-desktop/src-tauri/target/release/`:
-- Portable binary: `esim-desktop.exe` (+ `WebView2Loader.dll`)
-- Windows installers: `bundle/nsis/OpenESIM_0.9.0_x64-setup.exe` and `bundle/msi/OpenESIM_0.9.0_x64_en-US.msi`
-
 ---
 
-## Known Limitations (v0.9.0)
+## Contributing & License
 
-- **MCU SIL Execution:** User C/C++ firmware compiled via `g++`/`clang++` runs in-process as an isolated per-instance shared library (`DLL`/`.so`/`.dylib`). Infinite loops (e.g., `while (1) {}`) or null-pointer dereferences inside user firmware can hang or crash the worker process. Out-of-process worker isolation is planned for a future milestone.
-- **MCU Toolchain Requirement:** Running MCU SIL schematics requires `g++` (e.g., MinGW-w64 / MSYS2 on Windows) or `clang++` in `PATH`. Analog, power electronics, and control-block circuits work out of the box with no external compiler.
-- **Communication Buses (`SPI` / `I2C` / `CAN`):** Currently implemented as TX-only Bus Monitor hooks logged into `SerialLogEntry` / `.esim.res` (`ESIMRES2`); `esim_spi_transfer` returns `0`.
-- **STM32 Entrypoints:** Use `app_init(void)` and `HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)` with `stm32_hal.h`. `PA0..PA7` support both digital input and ADC sensing (`adc_volts[0..7]`).
-- **Windows SmartScreen:** Pre-1.0 Windows binaries are currently unsigned. Click **More info → Run anyway** on first launch.
-
----
-
-## Contributing
-
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing gates, and schema guidelines.
-
-## License
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 OpenESIM is dual-licensed under either of:
-
 - **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE))
 - **MIT License** ([LICENSE-MIT](LICENSE-MIT))
 
