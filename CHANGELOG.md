@@ -22,6 +22,20 @@ First stable official release of **OpenESIM** — Cross-platform Power Electroni
 - **Cross-Platform CI/CD & Documentation:**
   - `.github/workflows/release.yml` for automated Windows (`.exe`/`.msi`/Portable `.zip`) and macOS (`.dmg` Apple Silicon + Intel) releases, plus `docs/ADDING_COMPONENTS.md`.
 
+### Fixed & Improved (from v0.9.0)
+- **Solver & Netlist Accuracy:**
+  - Fixed floating-point time drift in `PwmBlock`, `PwmGate`, and `ShadowPwmGate` (`dt = 1 µs` over long runs no longer stretches pulses).
+  - Replaced node-collapsing `CurrentProbe` with a real 0 V MNA Ammeter branch so custom probe names (e.g. `I(load)`) work reliably without overwriting named nodes like `vout`.
+  - Fixed `t = 0` initial operating point (`v_init`/`i_init`) without causing `VOLTAGE_LOOP` when a capacitor is in parallel with a DC source.
+  - Added `FLOATING_PROBE` and `DUPLICATE_PROBE_NAME` linter checks, plus Electrical High-Z Gate (`100 MΩ`) so resistors/sources wired to a MOSFET/IGBT gate no longer trigger false `FLOATING_NODE` errors.
+- **SIMVIEW Performance & UX:**
+  - Eliminated SIMVIEW lag on large datasets via Dual-Layer Canvas (`#sv-canvas` + `#sv-overlay-canvas`), `requestAnimationFrame` throttling, lazy signal fetching, and `WeakMap` min/max caching.
+  - Fixed `Y-Axis Settings` dialog overflow, SIMVIEW persistence across re-runs, and physical units (`[A]`, `[RPM]`, `[N·m]`).
+- **Schematic Editor & Startup:**
+  - Fixed startup UI freeze by making `get_capabilities()` and `list_library_parts()` async (`spawn_blocking`) with `OnceLock` compiler caching and an opaque CAD Startup Splash Screen.
+  - Fixed `SPWM Inverter` and `Buck Converter` 1-Click Examples (`DutyRef -> PWM` standardization, non-crossing 3-phase layout, visible Dynamic MCU box).
+  - Added Single-Tab Mode with 3-button dirty prompt (`Save / Don't Save / Cancel`), Copy/Paste (`Ctrl`/`Cmd`), `Refresh (F5)`, multi-line Text Notes, scalar value preservation (`0.2` stays `0.2`), and macOS `Cmd` shortcuts + `clang++` fallback.
+
 ## [0.9.0] - 2026-12-23
 
 Initial public open-source pre-1.0 release (dual-licensed under `Apache-2.0 OR MIT`).

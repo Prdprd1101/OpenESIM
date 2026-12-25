@@ -41,6 +41,17 @@ Download `OpenESIM_1.0.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.0.0
 
 ---
 
+## What's New in v1.0.0 (Upgraded from v0.9.0)
+
+- **New Capabilities:** 3-Phase Motor Drives (`PMSM`, `InductionMotor`, `BLDC`), `Transformer`, `PLL`, `ClarkePark`/`InvPark`, `CustomBlock` expressions, `PulseVoltageSource`, `ACSource`, Thermal & Loss Analysis ($P_{cond}, P_{sw}, T_j, \eta\%$), WebAssembly browser engine (`esim-wasm`), Multi-threaded `esim-cli sweep`, and 7-tool MCP Server.
+- **Key Fixes from v0.9.0:**
+  - **SIMVIEW 60 FPS Performance:** Dual-Layer Canvas + `rAF` throttling + lazy fetching (fixes cursor/zoom lag on large waveforms).
+  - **Solver & Probe Accuracy:** Fixed PWM floating-point drift on long runs, upgraded `CurrentProbe` to a true 0 V MNA ammeter (preserves `vout` & custom names like `I(load)`), added Electrical High-Z Gate (`100 MΩ`), `t = 0` initial conditions, and `FLOATING_PROBE` / `DUPLICATE_PROBE_NAME` linter checks.
+  - **Startup & Editor Polish:** Non-blocking async startup with OpenESIM App Icon & Splash Screen, Copy/Paste (`Ctrl`/`Cmd`), `Refresh (F5)`, Single-Tab 3-button dirty prompt, `Y-Axis Settings` layout fix, and macOS (`.dmg`) support.
+- Full details: see [**CHANGELOG.md**](CHANGELOG.md).
+
+---
+
 ## Key Features (v1.0.0)
 
 - **Headless Rust MNA Solver (`crates/esim-core`):** Transient `TR-BDF2` / `Backward Euler`, Dynamic Bitset LU Matrix Cache, `t = 0` Operating Point IC, exact zero-crossing `EventQueue`, and 0 V Ammeter `CurrentProbe` + `DiffVoltageProbe`.
