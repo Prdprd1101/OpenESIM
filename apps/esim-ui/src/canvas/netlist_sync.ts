@@ -110,7 +110,8 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
       compPinKeys.set(comp.id, []);
       continue;
     }
-    const worldPins = getComponentWorldPins(comp.type, layout);
+    const matchingMcu = comp.type === "MCU" ? circuit.mcu?.find((m) => m.id === comp.id) : undefined;
+    const worldPins = getComponentWorldPins(comp.type, layout, matchingMcu);
     const keys = worldPins.map(([px, py]) => {
       const k = registerPoint(px, py);
       pinCountAtPoint.set(k, (pinCountAtPoint.get(k) ?? 0) + 1);
@@ -383,6 +384,15 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     if (comp.type === "Constant" || comp.type === "SineSource") {
       inSignals = [];
       outSignal = nodes[0] ?? `${comp.id.toLowerCase()}_out`;
+    } else if (comp.type === "PLL") {
+      inSignals = [nodes[0] ?? "", nodes[1] ?? "", nodes[2] ?? ""].filter(Boolean);
+      outSignal = nodes[3] ?? `${comp.id.toLowerCase()}_out`;
+    } else if (comp.type === "ClarkePark") {
+      inSignals = [nodes[0] ?? "", nodes[1] ?? "", nodes[2] ?? "", nodes[3] ?? ""].filter(Boolean);
+      outSignal = nodes[4] ?? `${comp.id.toLowerCase()}_out`;
+    } else if (comp.type === "InvPark") {
+      inSignals = [nodes[0] ?? "", nodes[1] ?? "", nodes[2] ?? ""].filter(Boolean);
+      outSignal = nodes[3] ?? `${comp.id.toLowerCase()}_out`;
     } else if (comp.type === "Sum") {
       const signs = String(comp.params.signs ?? comp.params.Signs ?? "+-");
       inSignals = [
@@ -390,7 +400,7 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
         applySumSign(nodes[1] ?? "", signs[1]),
       ].filter(Boolean);
       outSignal = nodes[2] ?? `${comp.id.toLowerCase()}_out`;
-    } else if (comp.type === "Comparator") {
+    } else if (comp.type === "Comparator" || comp.type === "CustomBlock") {
       inSignals = [nodes[0] ?? "", nodes[1] ?? ""].filter(Boolean);
       outSignal = nodes[2] ?? `${comp.id.toLowerCase()}_out`;
     } else if (comp.type === "PWMGate") {
@@ -438,6 +448,14 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
       // Preserve comp.gate on open-loop switches with embedded duty/Duty (BUG-05)
       if (comp.gate && (comp.params.duty !== undefined || comp.params.Duty !== undefined)) {
         return { ...comp, nodes, gate: comp.gate };
+      }
+      // Electrical High-Z Gate (#8 ก): preserve electrical node driving pin 2 (gate)
+      const gateKey = keys[2];
+      if (gateNet && gateKey) {
+        const gateRoot = uf.find(gateKey);
+        if (electricalRoots.has(gateRoot) && (rootConnections.get(gateRoot) ?? 0) >= 2) {
+          return { ...comp, nodes, gate: gateNet };
+        }
       }
       const { gate: _removed, ...rest } = comp;
       return { ...rest, nodes };
@@ -512,7 +530,7 @@ export function buildSyncedCircuitSchema(circuit: CircuitFile): CircuitFile {
     : { ...extracted.simulation };
 
   return {
-    schema_version: "0.2",
+    schema_version: extracted.schema_version === "1.0" ? "1.0" : "0.2",
     simulation,
     electrical: extracted.electrical,
     controls: extracted.controls,
@@ -522,6 +540,9 @@ export function buildSyncedCircuitSchema(circuit: CircuitFile): CircuitFile {
       components: extracted.layout.components,
       wires: extracted.layout.wires,
       labels: extracted.layout.labels,
+      ...(extracted.layout.annotations && extracted.layout.annotations.length > 0
+        ? { annotations: extracted.layout.annotations }
+        : {}),
     },
     probes: extracted.probes,
   };
@@ -534,12 +555,16 @@ export function serializeCircuitJson(circuit: CircuitFile, pretty = true): strin
 
 export function deserializeCircuitJson(jsonText: string): CircuitFile {
   const parsed = JSON.parse(jsonText) as Partial<CircuitFile>;
-  if (!parsed || parsed.schema_version !== "0.2" || !Array.isArray(parsed.electrical)) {
-    throw new Error("Invalid .esim.json file (expected schema_version 0.2)");
+  if (
+    !parsed ||
+    (parsed.schema_version !== "0.2" && parsed.schema_version !== "1.0") ||
+    !Array.isArray(parsed.electrical)
+  ) {
+    throw new Error("Invalid .esim.json file (expected schema_version 1.0 or 0.2)");
   }
 
   const rawCircuit: CircuitFile = {
-    schema_version: "0.2",
+    schema_version: parsed.schema_version,
     simulation: parsed.simulation ?? { dt_max: 1e-6, t_stop: 0.01, solver: "tr_bdf2" },
     electrical: parsed.electrical,
     controls: Array.isArray(parsed.controls) ? (parsed.controls as ControlBlockDef[]) : [],
@@ -549,6 +574,7 @@ export function deserializeCircuitJson(jsonText: string): CircuitFile {
       components: parsed.layout?.components ?? {},
       wires: Array.isArray(parsed.layout?.wires) ? parsed.layout.wires : [],
       labels: Array.isArray(parsed.layout?.labels) ? parsed.layout.labels : [],
+      ...(Array.isArray(parsed.layout?.annotations) ? { annotations: parsed.layout.annotations } : {}),
     },
     probes: Array.isArray(parsed.probes) ? parsed.probes : [],
   };

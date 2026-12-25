@@ -28,7 +28,11 @@ export interface PlotDrawOptions {
   tStop: number;
 }
 
+const chunkBoundsCache = new WeakMap<WaveformBinaryChunk, { min: number; max: number }>();
+
 function getChunkBounds(ch: WaveformBinaryChunk): { min: number; max: number } {
+  const cached = chunkBoundsCache.get(ch);
+  if (cached) return cached;
   let mn = Infinity;
   let mx = -Infinity;
   const vals = ch.values;
@@ -37,8 +41,26 @@ function getChunkBounds(ch: WaveformBinaryChunk): { min: number; max: number } {
     if (v < mn) mn = v;
     if (v > mx) mx = v;
   }
-  if (!Number.isFinite(mn) || !Number.isFinite(mx)) return { min: 0, max: 1 };
-  return { min: mn, max: mx };
+  const res = !Number.isFinite(mn) || !Number.isFinite(mx) ? { min: 0, max: 1 } : { min: mn, max: mx };
+  chunkBoundsCache.set(ch, res);
+  return res;
+}
+
+function syncCanvasSize(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): void {
+  const dpr = window.devicePixelRatio || 1;
+  const targetW = Math.max(1, Math.floor(width * dpr));
+  const targetH = Math.max(1, Math.floor(height * dpr));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
 }
 
 function roundNiceFreqHz(hz: number): number {
@@ -223,7 +245,11 @@ function computeScreenYBounds(
   return { minV: 0, maxV: maxV + 0.1 * span };
 }
 
-export function drawSimviewPlot(
+/**
+ * Layer 1 (Static Waveform Canvas): Grid, Ticks, Legends, and Curves ONLY.
+ * Never redrawn during Cursor X1/X2 or Zoom Box dragging.
+ */
+export function drawSimviewBasePlot(
   canvas: HTMLCanvasElement,
   width: number,
   height: number,
@@ -232,10 +258,7 @@ export function drawSimviewPlot(
   const ctx = canvas.getContext("2d");
   if (!ctx || width <= 0 || height <= 0) return;
 
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(width * dpr);
-  canvas.height = Math.floor(height * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  syncCanvasSize(canvas, ctx, width, height);
 
   const isDark = opts.theme === "dark";
   const bg = isDark ? "#121216" : "#ffffff";
@@ -343,7 +366,7 @@ export function drawSimviewPlot(
       const meta = getSignalStyle(sigName, globalIdx);
       ctx.strokeStyle = meta.color;
       ctx.lineWidth = 1.5;
-      ctx.lineJoin = "round";
+      ctx.lineJoin = "bevel";
       ctx.beginPath();
 
       if (!opts.fftOn) {
@@ -419,9 +442,30 @@ export function drawSimviewPlot(
     const lbl = opts.fftOn ? formatFreqTick(tv) : formatTimeTickMs(tv, xStepMain);
     ctx.fillText(lbl, gx, height - 8);
   }
+}
+
+/**
+ * Layer 2 (Transparent Interactive Overlay Canvas): Cursors X1/X2 and Zoom Drag Box.
+ * Uses clearRect without re-allocating canvas buffers for 60fps interaction.
+ */
+export function drawSimviewOverlay(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  opts: Pick<PlotDrawOptions, "theme" | "fftOn" | "cursorsOn" | "x1Norm" | "x2Norm" | "zoomDragNorm">,
+): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || width <= 0 || height <= 0) return;
+
+  syncCanvasSize(canvas, ctx, width, height);
+  if (opts.fftOn) return;
+
+  const isDark = opts.theme === "dark";
+  const plotW = Math.max(40, width - PLOT_PAD_L - PLOT_PAD_R);
+  const plotAreaH = Math.max(40, height - PLOT_PAD_T - PLOT_PAD_B);
 
   // Zoom Drag Overlay
-  if (opts.zoomDragNorm && !opts.fftOn) {
+  if (opts.zoomDragNorm) {
     const xA = PLOT_PAD_L + Math.min(opts.zoomDragNorm.start, opts.zoomDragNorm.end) * plotW;
     const xB = PLOT_PAD_L + Math.max(opts.zoomDragNorm.start, opts.zoomDragNorm.end) * plotW;
     ctx.save();
@@ -434,10 +478,12 @@ export function drawSimviewPlot(
   }
 
   // Dual Cursors (X1 Blue, X2 Red)
-  if (opts.cursorsOn && !opts.fftOn) {
+  if (opts.cursorsOn) {
     const cx1 = PLOT_PAD_L + opts.x1Norm * plotW;
     const cx2 = PLOT_PAD_L + opts.x2Norm * plotW;
 
+    ctx.font = "10px Consolas, monospace";
+    ctx.textAlign = "center";
     ctx.setLineDash([5, 3]);
     ctx.lineWidth = 1.4;
     ctx.strokeStyle = "#0055dd";
@@ -457,6 +503,15 @@ export function drawSimviewPlot(
     ctx.fillText("X2", cx2, PLOT_PAD_T - 4);
     ctx.setLineDash([]);
   }
+}
+
+export function drawSimviewPlot(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  opts: PlotDrawOptions,
+): void {
+  drawSimviewBasePlot(canvas, width, height, opts);
 }
 
 function escapeXml(text: string): string {

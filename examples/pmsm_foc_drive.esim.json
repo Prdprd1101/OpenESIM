@@ -1,0 +1,101 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 5e-6,
+    "t_stop": 0.15,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    { "id": "Vp", "type": "DCSource", "nodes": ["vpos", "gnd"], "params": { "v": 100.0 } },
+    { "id": "Vn", "type": "DCSource", "nodes": ["gnd", "vneg"], "params": { "v": 100.0 } },
+    { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} },
+    { "id": "Sa_hi", "type": "IdealSwitch", "nodes": ["vpos", "va"], "gate": "ga_hi", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sa_lo", "type": "IdealSwitch", "nodes": ["va", "vneg"], "gate": "ga_lo", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sb_hi", "type": "IdealSwitch", "nodes": ["vpos", "vb"], "gate": "gb_hi", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sb_lo", "type": "IdealSwitch", "nodes": ["vb", "vneg"], "gate": "gb_lo", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sc_hi", "type": "IdealSwitch", "nodes": ["vpos", "vc"], "gate": "gc_hi", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "Sc_lo", "type": "IdealSwitch", "nodes": ["vc", "vneg"], "gate": "gc_lo", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "IP_a", "type": "CurrentProbe", "nodes": ["va", "va_m"], "params": { "Name": "I(Ma)" } },
+    { "id": "VP_a", "type": "VoltageProbe", "nodes": ["va"], "params": { "Name": "V(va)" } },
+    {
+      "id": "M1",
+      "type": "PMSM",
+      "nodes": ["va_m", "vb", "vc"],
+      "params": {
+        "rs": 0.5,
+        "ld": 2e-3,
+        "lq": 2e-3,
+        "psi_f": 0.08,
+        "p": 4.0,
+        "j": 0.0005,
+        "b": 0.001,
+        "t_load": 0.2
+      }
+    }
+  ],
+  "controls": [
+    { "id": "SpeedRef", "type": "Constant", "in": [], "out": "rpm_ref", "params": { "value": 1500.0 } },
+    { "id": "SpeedErr", "type": "Sum", "in": ["rpm_ref", "-M1.rpm"], "out": "rpm_err", "params": {} },
+    { "id": "SpeedPI", "type": "PI", "in": ["rpm_err"], "out": "iq_ref", "params": { "kp": 0.02, "ki": 2.0, "min": -15.0, "max": 15.0 } },
+    { "id": "IdRef", "type": "Constant", "in": [], "out": "id_ref", "params": { "value": 0.0 } },
+    { "id": "Cp", "type": "ClarkePark", "in": ["M1.ia", "M1.ib", "M1.ic", "M1.theta_e"], "out": "id_meas", "params": { "out_q": "iq_meas" } },
+    { "id": "IdErr", "type": "Sum", "in": ["id_ref", "-id_meas"], "out": "id_err", "params": {} },
+    { "id": "IqErr", "type": "Sum", "in": ["iq_ref", "-iq_meas"], "out": "iq_err", "params": {} },
+    { "id": "IdPI", "type": "PI", "in": ["id_err"], "out": "vd_cmd", "params": { "kp": 0.04, "ki": 20.0, "min": -0.9, "max": 0.9 } },
+    { "id": "IqPI", "type": "PI", "in": ["iq_err"], "out": "vq_cmd", "params": { "kp": 0.04, "ki": 20.0, "min": -0.9, "max": 0.9 } },
+    { "id": "Ip", "type": "InvPark", "in": ["vd_cmd", "vq_cmd", "M1.theta_e"], "out": "va_cmd", "params": { "out_b": "vb_cmd", "out_c": "vc_cmd" } },
+    { "id": "PwmA_hi", "type": "PWM", "in": ["va_cmd"], "out": "ga_hi", "params": { "freq": 10000.0, "carrier_min": -1.0, "carrier_max": 1.0 } },
+    { "id": "PwmA_lo", "type": "PWM", "in": ["va_cmd"], "out": "ga_lo", "params": { "freq": 10000.0, "carrier_min": -1.0, "carrier_max": 1.0, "invert": 1.0 } },
+    { "id": "PwmB_hi", "type": "PWM", "in": ["vb_cmd"], "out": "gb_hi", "params": { "freq": 10000.0, "carrier_min": -1.0, "carrier_max": 1.0 } },
+    { "id": "PwmB_lo", "type": "PWM", "in": ["vb_cmd"], "out": "gb_lo", "params": { "freq": 10000.0, "carrier_min": -1.0, "carrier_max": 1.0, "invert": 1.0 } },
+    { "id": "PwmC_hi", "type": "PWM", "in": ["vc_cmd"], "out": "gc_hi", "params": { "freq": 10000.0, "carrier_min": -1.0, "carrier_max": 1.0 } },
+    { "id": "PwmC_lo", "type": "PWM", "in": ["vc_cmd"], "out": "gc_lo", "params": { "freq": 10000.0, "carrier_min": -1.0, "carrier_max": 1.0, "invert": 1.0 } }
+  ],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "Vp": { "x": 100, "y": 160, "rot": 0, "display": ["v"] },
+      "Vn": { "x": 100, "y": 280, "rot": 0, "display": ["v"] },
+      "GND1": { "x": 60, "y": 240, "rot": 0, "display": [] },
+      "Sa_hi": { "x": 220, "y": 140, "rot": 90, "display": [] },
+      "Sa_lo": { "x": 220, "y": 280, "rot": 90, "display": [] },
+      "Sb_hi": { "x": 320, "y": 140, "rot": 90, "display": [] },
+      "Sb_lo": { "x": 320, "y": 280, "rot": 90, "display": [] },
+      "Sc_hi": { "x": 420, "y": 140, "rot": 90, "display": [] },
+      "Sc_lo": { "x": 420, "y": 280, "rot": 90, "display": [] },
+      "IP_a": { "x": 480, "y": 200, "rot": 0, "display": ["Name"] },
+      "VP_a": { "x": 440, "y": 140, "rot": 0, "display": ["Name"] },
+      "M1": { "x": 580, "y": 220, "rot": 0, "display": ["rs", "p"] }
+    },
+    "wires": [
+      { "id": "w_vpos", "node": "vpos", "points": [[100, 120], [100, 80], [420, 80], [420, 100]] },
+      { "id": "w_vpos_a", "node": "vpos", "points": [[220, 80], [220, 100]] },
+      { "id": "w_vpos_b", "node": "vpos", "points": [[320, 80], [320, 100]] },
+      { "id": "w_vneg", "node": "vneg", "points": [[100, 320], [100, 360], [420, 360], [420, 320]] },
+      { "id": "w_vneg_a", "node": "vneg", "points": [[220, 320], [220, 360]] },
+      { "id": "w_vneg_b", "node": "vneg", "points": [[320, 320], [320, 360]] },
+      { "id": "w_gnd_mid", "node": "gnd", "points": [[100, 200], [100, 240]] },
+      { "id": "w_gnd_pin", "node": "gnd", "points": [[60, 220], [100, 220]] },
+      { "id": "w_leg_a", "node": "va", "points": [[220, 180], [220, 240]] },
+      { "id": "w_leg_b", "node": "vb", "points": [[320, 180], [320, 240]] },
+      { "id": "w_leg_c", "node": "vc", "points": [[420, 180], [420, 240]] },
+      { "id": "w_va_p", "node": "va", "points": [[220, 200], [460, 200]], "color": "#ef4444" },
+      { "id": "w_va_m", "node": "va_m", "points": [[500, 200], [540, 200]], "color": "#ef4444" },
+      { "id": "w_vp_a", "node": "va", "points": [[440, 160], [440, 200]] },
+      { "id": "w_vb_m", "node": "vb", "points": [[320, 220], [540, 220]], "color": "#eab308" },
+      { "id": "w_vc_m", "node": "vc", "points": [[420, 240], [540, 240]], "color": "#3b82f6" }
+    ],
+    "labels": [
+      { "id": "lb_va", "node": "va", "x": 450, "y": 200, "rot": 0 },
+      { "id": "lb_vb", "node": "vb", "x": 480, "y": 220, "rot": 0 },
+      { "id": "lb_vc", "node": "vc", "x": 480, "y": 240, "rot": 0 }
+    ],
+    "annotations": [
+      { "id": "ann_inv", "kind": "rect", "x": 180, "y": 60, "x2": 460, "y2": 380, "color": "#38bdf8", "dashed": true },
+      { "id": "ann_inv_lbl", "kind": "text", "x": 190, "y": 46, "text": "3-Phase Inverter Stage", "color": "#38bdf8", "fontSize": 13 },
+      { "id": "ann_motor_lbl", "kind": "text", "x": 540, "y": 150, "text": "PMSM (FOC dq0)", "color": "#22c55e", "fontSize": 13 }
+    ]
+  },
+  "probes": ["M1.rpm", "M1.torque_e", "M1.ia", "M1.iq"]
+}

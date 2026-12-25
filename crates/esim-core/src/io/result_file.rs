@@ -18,7 +18,7 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::path::Path;
 use thiserror::Error;
 
@@ -50,10 +50,20 @@ pub fn save_esim_res(
     sim: &SimulationResult,
     metadata: &ResultMetadata,
 ) -> Result<(), ResultIoError> {
+    let bytes = save_esim_res_bytes(sim, metadata)?;
     let mut file = File::create(path)?;
-    file.write_all(MAGIC_V2)?;
+    file.write_all(&bytes)?;
+    Ok(())
+}
 
-    let mut enc = ZlibEncoder::new(file, Compression::fast());
+pub fn save_esim_res_bytes(
+    sim: &SimulationResult,
+    metadata: &ResultMetadata,
+) -> Result<Vec<u8>, ResultIoError> {
+    let mut out = Vec::new();
+    out.write_all(MAGIC_V2)?;
+
+    let mut enc = ZlibEncoder::new(out, Compression::fast());
 
     let meta_bytes = serde_json::to_vec(metadata)?;
     enc.write_all(&(meta_bytes.len() as u32).to_le_bytes())?;
@@ -80,14 +90,21 @@ pub fn save_esim_res(
     enc.write_all(&(logs_bytes.len() as u32).to_le_bytes())?;
     enc.write_all(&logs_bytes)?;
 
-    enc.finish()?;
-    Ok(())
+    let finished = enc.finish()?;
+    Ok(finished)
 }
 
 pub fn load_esim_res(path: &Path) -> Result<(SimulationResult, ResultMetadata), ResultIoError> {
-    let mut file = File::open(path)?;
+    let bytes = std::fs::read(path)?;
+    load_esim_res_bytes(&bytes)
+}
+
+pub fn load_esim_res_bytes(
+    bytes: &[u8],
+) -> Result<(SimulationResult, ResultMetadata), ResultIoError> {
+    let mut cursor = Cursor::new(bytes);
     let mut magic = [0u8; 8];
-    file.read_exact(&mut magic)?;
+    cursor.read_exact(&mut magic)?;
     let is_v2 = if &magic == MAGIC_V2 {
         true
     } else if &magic == MAGIC_V1 {
@@ -98,7 +115,7 @@ pub fn load_esim_res(path: &Path) -> Result<(SimulationResult, ResultMetadata), 
         ));
     };
 
-    let mut dec = ZlibDecoder::new(file);
+    let mut dec = ZlibDecoder::new(cursor);
 
     let meta_len = read_u32(&mut dec)? as usize;
     let mut meta_bytes = vec![0u8; meta_len];

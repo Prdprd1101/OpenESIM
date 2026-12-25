@@ -6,6 +6,7 @@ interface PropertiesDialogProps {
   component: ElectricalComponent;
   layout: ComponentLayout;
   mcuBlock?: McuBlock | null;
+  existingProbeNames?: string[];
   onApply: (newId: string, params: Record<string, ParamValue>, display: string[]) => void;
   onApplyMcu?: (mcu: McuBlock) => void;
   onCreateFirmware?: (relPath: string, board: string) => void;
@@ -44,16 +45,27 @@ const STRICT_POSITIVE_PARAMS: Record<string, ReadonlySet<string>> = {
 };
 
 const STRICT_NUMERIC_PARAMS: ReadonlySet<string> = new Set([
-  "V", "v", "Vpk", "v_pk", "Freq", "freq", "Ron", "Roff", "r_on", "r_off",
-  "Vf", "v_f", "Vth", "Vce_sat", "duty", "Duty", "amp", "v_amp",
-  "phase_deg", "phase", "value", "kp", "ki", "k", "min", "max",
+  "V", "v", "Vpk", "v_pk", "v_amp", "v_rms", "Freq", "freq", "Ron", "Roff", "r_on", "r_off",
+  "Vf", "v_f", "Vth", "Vce_sat", "duty", "Duty", "amp",
+  "phase_deg", "phase", "Phase", "value", "kp", "ki", "k", "min", "max",
   "v_high", "v_low", "carrier_min", "carrier_max", "invert", "dt", "T_total",
 ]);
+
+const ARDUINO_PINS = [
+  "A0", "A1", "A2", "A3", "A4", "A5",
+  "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D13",
+];
+const STM32_PINS = [
+  "PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7",
+  "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "PA14", "PA15",
+  "PB0", "PB1", "PB3", "PB4", "PB5", "PB6", "PB7", "PB8", "PB9", "PB10", "PB11",
+];
 
 export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
   component,
   layout,
   mcuBlock,
+  existingProbeNames = [],
   onApply,
   onApplyMcu,
   onCreateFirmware,
@@ -143,11 +155,21 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
       return;
     }
 
+    const isProbe =
+      component.type === "VoltageProbe" ||
+      component.type === "CurrentProbe" ||
+      component.type === "DiffVoltageProbe";
     const posSet = STRICT_POSITIVE_PARAMS[component.type];
     const out: Record<string, ParamValue> = {};
     for (const [k, raw] of Object.entries(params)) {
       const trimmed = raw.trim();
-      if (posSet?.has(k)) {
+      if (isProbe && k === "Name") {
+        if (!trimmed) {
+          nextErrors[k] = "Probe name cannot be empty.";
+        } else if (existingProbeNames.includes(trimmed)) {
+          nextErrors[k] = `Probe name "${trimmed}" is already in use.`;
+        }
+      } else if (posSet?.has(k)) {
         const val = parseStrictEngInput(trimmed);
         if (val === null) {
           nextErrors[k] = `${k} must be a valid numeric value (e.g. 10, 100u, 20k).`;
@@ -171,13 +193,17 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
     onApply(finalId, out, Array.from(displaySet));
   };
 
-  const keys = Object.keys(component.params);
+  const keys = Object.keys(component.params).filter((k) => {
+    if (component.type === "PWMGate" && (k === "invert" || k === "reverse")) return false;
+    return true;
+  });
+  const boardPinOptions = mcuBoard.startsWith("stm32") ? STM32_PINS : ARDUINO_PINS;
 
   return (
     <div
       id="prop-dialog"
       className="cad-dialog open"
-      style={isMcu ? { width: "420px" } : undefined}
+      style={isMcu || component.type === "CustomBlock" ? { width: "420px" } : undefined}
       onMouseDown={(e) => e.stopPropagation()}
     >
       <div className="dlg-titlebar">
@@ -286,44 +312,56 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
                     type="button"
                     className="cad-btn"
                     style={{ padding: "1px 6px" }}
-                    onClick={() => setMcuPins((prev) => [...prev, ["", ""]])}
+                    onClick={() => {
+                      const usedPins = new Set(mcuPins.map(([p]) => p));
+                      const nextPin = boardPinOptions.find((p) => !usedPins.has(p)) ?? boardPinOptions[0];
+                      setMcuPins((prev) => [...prev, [nextPin, ""]]);
+                    }}
                   >
                     + Pin
                   </button>
                 </div>
-                {mcuPins.map(([pin, net], idx) => (
-                  <div key={idx} className="mcu-pin-row">
-                    <input
-                      type="text"
-                      placeholder="A0 / D9"
-                      value={pin}
-                      onChange={(e) =>
-                        setMcuPins((prev) =>
-                          prev.map((p, i) => (i === idx ? [e.target.value, p[1]] : p)),
-                        )
-                      }
-                    />
-                    <span style={{ textAlign: "center" }}>→</span>
-                    <input
-                      type="text"
-                      placeholder="vout / gate1"
-                      value={net}
-                      onChange={(e) =>
-                        setMcuPins((prev) =>
-                          prev.map((p, i) => (i === idx ? [p[0], e.target.value] : p)),
-                        )
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="cad-btn"
-                      style={{ padding: "1px 5px" }}
-                      onClick={() => setMcuPins((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
+                {mcuPins.map(([pin, net], idx) => {
+                  const pinOpts =
+                    pin && !boardPinOptions.includes(pin) ? [pin, ...boardPinOptions] : boardPinOptions;
+                  return (
+                    <div key={idx} className="mcu-pin-row">
+                      <select
+                        value={pin || pinOpts[0]}
+                        onChange={(e) =>
+                          setMcuPins((prev) =>
+                            prev.map((p, i) => (i === idx ? [e.target.value, p[1]] : p)),
+                          )
+                        }
+                      >
+                        {pinOpts.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      <span style={{ textAlign: "center" }}>→</span>
+                      <input
+                        type="text"
+                        placeholder="vout / gate1"
+                        value={net}
+                        onChange={(e) =>
+                          setMcuPins((prev) =>
+                            prev.map((p, i) => (i === idx ? [p[0], e.target.value] : p)),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="cad-btn"
+                        style={{ padding: "1px 5px" }}
+                        onClick={() => setMcuPins((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </>
           ) : (
@@ -331,6 +369,7 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
               const unit = def.units?.[k];
               const isSolver = component.type === "SimControl" && k === "Solver";
               const isSimDt = component.type === "SimControl" && k === "dt";
+              const isCustomExpr = component.type === "CustomBlock" && k === "expr";
               return (
                 <React.Fragment key={k}>
                   <div className="prop-row">
@@ -355,6 +394,8 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
                         type="text"
                         value={params[k]}
                         className={errors[k] ? "input-error" : undefined}
+                        style={isCustomExpr ? { fontFamily: "Consolas, monospace" } : undefined}
+                        placeholder={isCustomExpr ? "clamp((in1 - in0) * 0.5, 0.05, 0.95)" : undefined}
                         onChange={(e) => {
                           setParams({ ...params, [k]: e.target.value });
                           if (errors[k]) setErrors((prev) => ({ ...prev, [k]: "" }));
@@ -373,6 +414,11 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
                   {errors[k] && <div className="prop-error">{errors[k]}</div>}
                   {isSimDt && (
                     <div className="prop-hint">Recommended: &lt;= 1/(20*fsw), min 1ns</div>
+                  )}
+                  {isCustomExpr && (
+                    <div className="prop-hint">
+                      Vars: in0, in1, t, dt, state | Fn: sin, cos, abs, sqrt, min, max, clamp
+                    </div>
                   )}
                 </React.Fragment>
               );

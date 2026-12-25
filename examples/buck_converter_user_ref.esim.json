@@ -1,0 +1,658 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 0.000001,
+    "t_stop": 0.05,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    {
+      "id": "V1",
+      "type": "DCSource",
+      "nodes": [
+        "net_1",
+        "gnd"
+      ],
+      "params": {
+        "V": "24"
+      }
+    },
+    {
+      "id": "GND1",
+      "type": "Ground",
+      "nodes": [
+        "gnd"
+      ],
+      "params": {}
+    },
+    {
+      "id": "SIM1",
+      "type": "SimControl",
+      "nodes": [],
+      "params": {
+        "dt": "1u",
+        "T_total": "50m",
+        "Solver": "tr_bdf2"
+      }
+    },
+    {
+      "id": "S1",
+      "type": "MOSFET",
+      "nodes": [
+        "net_2",
+        "net_3",
+        "pwm1_out"
+      ],
+      "params": {
+        "Ron": "10m",
+        "Vth": "2.5"
+      },
+      "gate": "pwm1_out"
+    },
+    {
+      "id": "D1",
+      "type": "IdealDiode",
+      "nodes": [
+        "net_4",
+        "net_3"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "L1",
+      "type": "Inductor",
+      "nodes": [
+        "net_3",
+        "net_5"
+      ],
+      "params": {
+        "L": "100u"
+      }
+    },
+    {
+      "id": "C1",
+      "type": "Capacitor",
+      "nodes": [
+        "out",
+        "net_6"
+      ],
+      "params": {
+        "C": "470u"
+      }
+    },
+    {
+      "id": "R1",
+      "type": "Resistor",
+      "nodes": [
+        "out",
+        "net_7"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "VP1",
+      "type": "VoltageProbe",
+      "nodes": [
+        "out"
+      ],
+      "params": {
+        "Name": "V(out)"
+      }
+    },
+    {
+      "id": "PWM1",
+      "type": "PWMGate",
+      "nodes": [
+        "c_ref1_out",
+        "pwm1_out"
+      ],
+      "params": {
+        "freq": "20k",
+        "carrier_min": "0",
+        "carrier_max": "5"
+      }
+    },
+    {
+      "id": "C_REF1",
+      "type": "Constant",
+      "nodes": [
+        "c_ref1_out"
+      ],
+      "params": {
+        "value": "0.2"
+      }
+    },
+    {
+      "id": "IP1",
+      "type": "CurrentProbe",
+      "nodes": [
+        "net_6",
+        "gnd"
+      ],
+      "params": {
+        "Name": "I(c)"
+      }
+    },
+    {
+      "id": "IP2",
+      "type": "CurrentProbe",
+      "nodes": [
+        "net_7",
+        "gnd"
+      ],
+      "params": {
+        "Name": "I(load)"
+      }
+    },
+    {
+      "id": "VD1",
+      "type": "DiffVoltageProbe",
+      "nodes": [
+        "net_3",
+        "net_5"
+      ],
+      "params": {
+        "Name": "V(L)"
+      }
+    },
+    {
+      "id": "IP3",
+      "type": "CurrentProbe",
+      "nodes": [
+        "net_5",
+        "out"
+      ],
+      "params": {
+        "Name": "I(L)"
+      }
+    },
+    {
+      "id": "IP4",
+      "type": "CurrentProbe",
+      "nodes": [
+        "gnd",
+        "net_4"
+      ],
+      "params": {
+        "Name": "I(D)"
+      }
+    },
+    {
+      "id": "IP5",
+      "type": "CurrentProbe",
+      "nodes": [
+        "net_1",
+        "net_2"
+      ],
+      "params": {
+        "Name": "I(s)"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "PWM1",
+      "type": "PWM",
+      "in": [
+        "c_ref1_out"
+      ],
+      "out": "pwm1_out",
+      "params": {
+        "freq": "20k",
+        "carrier_min": "0",
+        "carrier_max": "5"
+      }
+    },
+    {
+      "id": "C_REF1",
+      "type": "Constant",
+      "in": [],
+      "out": "c_ref1_out",
+      "params": {
+        "value": "0.2"
+      }
+    }
+  ],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "V1": {
+        "x": 300,
+        "y": 300,
+        "rot": 0,
+        "display": [
+          "V"
+        ]
+      },
+      "GND1": {
+        "x": 300,
+        "y": 420,
+        "rot": 0,
+        "display": []
+      },
+      "SIM1": {
+        "x": 160,
+        "y": 100,
+        "rot": 0,
+        "display": [
+          "dt",
+          "T_total",
+          "Solver"
+        ]
+      },
+      "S1": {
+        "x": 460,
+        "y": 200,
+        "rot": 0,
+        "display": [
+          "Ron",
+          "Vth"
+        ]
+      },
+      "D1": {
+        "x": 600,
+        "y": 300,
+        "rot": 0,
+        "display": [
+          "Vf",
+          "Ron"
+        ]
+      },
+      "L1": {
+        "x": 720,
+        "y": 200,
+        "rot": 0,
+        "display": [
+          "L"
+        ]
+      },
+      "C1": {
+        "x": 860,
+        "y": 300,
+        "rot": 0,
+        "display": [
+          "C"
+        ]
+      },
+      "R1": {
+        "x": 1060,
+        "y": 300,
+        "rot": 0,
+        "display": [
+          "R"
+        ]
+      },
+      "VP1": {
+        "x": 1060,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "PWM1": {
+        "x": 460,
+        "y": 280,
+        "rot": 270,
+        "display": [
+          "freq",
+          "carrier_min",
+          "carrier_max"
+        ],
+        "label_offset": [
+          62,
+          27
+        ]
+      },
+      "C_REF1": {
+        "x": 460,
+        "y": 320,
+        "rot": 270,
+        "display": [
+          "value"
+        ],
+        "label_offset": [
+          65,
+          26
+        ]
+      },
+      "IP1": {
+        "x": 860,
+        "y": 360,
+        "rot": 90,
+        "display": [
+          "Name"
+        ],
+        "label_offset": [
+          13,
+          10
+        ]
+      },
+      "IP2": {
+        "x": 1060,
+        "y": 360,
+        "rot": 90,
+        "display": [
+          "Name"
+        ]
+      },
+      "VD1": {
+        "x": 720,
+        "y": 140,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "IP3": {
+        "x": 820,
+        "y": 200,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "IP4": {
+        "x": 600,
+        "y": 360,
+        "rot": 270,
+        "display": [
+          "Name"
+        ]
+      },
+      "IP5": {
+        "x": 300,
+        "y": 240,
+        "rot": 270,
+        "display": [
+          "Name"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "id": "w1798119578574",
+        "node": "gnd",
+        "points": [
+          [
+            300,
+            340
+          ],
+          [
+            300,
+            400
+          ]
+        ]
+      },
+      {
+        "id": "w1798119981218_a1",
+        "node": "gnd",
+        "points": [
+          [
+            300,
+            400
+          ],
+          [
+            860,
+            400
+          ],
+          [
+            860,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w1798119981218_b2",
+        "node": "net_6",
+        "points": [
+          [
+            860,
+            340
+          ],
+          [
+            860,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w1798120019169_a1",
+        "node": "net_4",
+        "points": [
+          [
+            600,
+            340
+          ],
+          [
+            600,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w1798120019169_b2",
+        "node": "gnd",
+        "points": [
+          [
+            600,
+            380
+          ],
+          [
+            600,
+            400
+          ]
+        ]
+      },
+      {
+        "id": "w1798120020863",
+        "node": "net_3",
+        "points": [
+          [
+            600,
+            260
+          ],
+          [
+            600,
+            200
+          ],
+          [
+            500,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120027908",
+        "node": "net_3",
+        "points": [
+          [
+            680,
+            200
+          ],
+          [
+            600,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120033958_a1",
+        "node": "out",
+        "points": [
+          [
+            860,
+            260
+          ],
+          [
+            860,
+            200
+          ],
+          [
+            840,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120033958_b2",
+        "node": "net_5",
+        "points": [
+          [
+            800,
+            200
+          ],
+          [
+            760,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120041208_a1",
+        "node": "net_7",
+        "points": [
+          [
+            1060,
+            340
+          ],
+          [
+            1060,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w1798120041208_b2",
+        "node": "gnd",
+        "points": [
+          [
+            1060,
+            380
+          ],
+          [
+            1060,
+            400
+          ],
+          [
+            860,
+            400
+          ]
+        ]
+      },
+      {
+        "id": "w1798120042986",
+        "node": "out",
+        "points": [
+          [
+            1060,
+            260
+          ],
+          [
+            1060,
+            200
+          ],
+          [
+            860,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120071512",
+        "node": "pwm1_out",
+        "points": [
+          [
+            460,
+            260
+          ],
+          [
+            460,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w1798120262099",
+        "node": "net_3",
+        "points": [
+          [
+            700,
+            140
+          ],
+          [
+            660,
+            140
+          ],
+          [
+            660,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120263501",
+        "node": "net_5",
+        "points": [
+          [
+            740,
+            140
+          ],
+          [
+            780,
+            140
+          ],
+          [
+            780,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w1798120289591",
+        "node": "net_2",
+        "points": [
+          [
+            300,
+            220
+          ],
+          [
+            300,
+            200
+          ],
+          [
+            420,
+            200
+          ]
+        ]
+      }
+    ],
+    "labels": [],
+    "annotations": [
+      {
+        "id": "ann_1798119586792_qy47",
+        "kind": "text",
+        "x": 120,
+        "y": 40,
+        "text": "Back Converter",
+        "color": "#000000",
+        "fontSize": 13
+      }
+    ]
+  },
+  "probes": [
+    "V(out)",
+    "I(c)",
+    "I(load)",
+    "V(L)",
+    "I(L)",
+    "I(D)",
+    "I(s)"
+  ]
+}

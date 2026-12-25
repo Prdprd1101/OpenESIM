@@ -3,17 +3,27 @@ use crate::components::Component;
 use crate::solver::mna::{MnaSolution, MnaSystem};
 use std::collections::HashMap;
 
-/// Piecewise-Linear Ideal Switch driven either by an open-loop `PwmGate`
-/// or by a closed-loop control signal from `ControlGraph` (via `control_gate_signal`).
+/// High-Z gate input conductance (`R_gate_in = 100 MOhm`) when a switch gate is wired
+/// directly to an electrical circuit (e.g. `DCSource`/`PulseVoltageSource` + `Resistor`).
+const ELEC_GATE_INPUT_G: f64 = 1e-8;
+
+/// Piecewise-Linear Ideal Switch driven by:
+/// 1. An electrical High-Z gate node (`has_elec_gate`, comparing `V(gate) >= v_th`), OR
+/// 2. A closed-loop control/MCU signal (`control_gate_signal`, threshold `0.5`), OR
+/// 3. An open-loop `PwmGate`.
 pub struct IdealSwitch {
     id: String,
     n_a: Option<usize>,
     n_b: Option<usize>,
+    n_gate: Option<usize>,
+    has_elec_gate: bool,
+    v_th: f64,
     r_on: f64,
     r_off: f64,
     gate: PwmGate,
     control_gate_signal: Option<String>,
     control_on: bool,
+    elec_gate_on: bool,
     last_on: bool,
 }
 
@@ -31,18 +41,31 @@ impl IdealSwitch {
             id,
             n_a,
             n_b,
+            n_gate: None,
+            has_elec_gate: false,
+            v_th: 2.5,
             r_on,
             r_off,
             gate,
             control_gate_signal,
             control_on: false,
+            elec_gate_on: false,
             last_on: false,
         }
     }
 
+    pub fn with_electrical_gate(mut self, n_gate: Option<usize>, v_th: f64) -> Self {
+        self.n_gate = n_gate;
+        self.has_elec_gate = true;
+        self.v_th = v_th;
+        self
+    }
+
     #[inline]
     fn is_on(&self, time: f64) -> bool {
-        if self.control_gate_signal.is_some() {
+        if self.has_elec_gate {
+            self.elec_gate_on
+        } else if self.control_gate_signal.is_some() {
             self.control_on
         } else {
             self.gate.is_high(time)
@@ -56,8 +79,10 @@ impl Component for IdealSwitch {
     }
 
     fn apply_control_signals(&mut self, signals: &HashMap<String, f64>, _time: f64) {
-        if let Some(sig_name) = &self.control_gate_signal {
-            self.control_on = signals.get(sig_name).copied().unwrap_or(0.0) >= 0.5;
+        if !self.has_elec_gate {
+            if let Some(sig_name) = &self.control_gate_signal {
+                self.control_on = signals.get(sig_name).copied().unwrap_or(0.0) >= 0.5;
+            }
         }
     }
 
@@ -72,6 +97,23 @@ impl Component for IdealSwitch {
             self.r_off
         };
         mna.stamp_conductance(self.n_a, self.n_b, 1.0 / r);
+        if self.has_elec_gate {
+            mna.stamp_conductance(self.n_gate, None, ELEC_GATE_INPUT_G);
+        }
+    }
+
+    fn check_nonlinear_state(&mut self, solution: &MnaSolution) -> bool {
+        if !self.has_elec_gate {
+            return false;
+        }
+        let v_gate = solution.node_voltage(self.n_gate);
+        let next_on = v_gate >= self.v_th;
+        if next_on != self.elec_gate_on {
+            self.elec_gate_on = next_on;
+            true
+        } else {
+            false
+        }
     }
 
     fn update_state(&mut self, _solution: &MnaSolution, _dt: f64, time: f64) {
@@ -79,7 +121,7 @@ impl Component for IdealSwitch {
     }
 
     fn next_event_time(&self, current_time: f64) -> Option<f64> {
-        if self.control_gate_signal.is_some() {
+        if self.has_elec_gate || self.control_gate_signal.is_some() {
             None
         } else {
             self.gate.next_event_time(current_time)
@@ -97,6 +139,7 @@ impl Component for IdealSwitch {
         vec![
             if self.control_on { 1.0 } else { 0.0 },
             if self.last_on { 1.0 } else { 0.0 },
+            if self.elec_gate_on { 1.0 } else { 0.0 },
         ]
     }
 
@@ -104,6 +147,9 @@ impl Component for IdealSwitch {
         if state.len() >= 2 {
             self.control_on = state[0] > 0.5;
             self.last_on = state[1] > 0.5;
+        }
+        if state.len() >= 3 {
+            self.elec_gate_on = state[2] > 0.5;
         }
     }
 }

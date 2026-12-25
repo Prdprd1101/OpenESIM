@@ -27,6 +27,7 @@ pub enum SolverError {
 pub struct NodeMap {
     name_to_idx: BTreeMap<String, usize>,
     idx_to_name: Vec<String>,
+    num_hidden_nodes: usize,
     num_branches: usize,
 }
 
@@ -35,6 +36,7 @@ impl NodeMap {
         Self {
             name_to_idx: BTreeMap::new(),
             idx_to_name: Vec::new(),
+            num_hidden_nodes: 0,
             num_branches: 0,
         }
     }
@@ -56,6 +58,14 @@ impl NodeMap {
         Some(idx)
     }
 
+    /// Allocate an internal anonymous node (placed after named nodes in the MNA vector)
+    /// so internal sub-nodes (e.g. `Transformer` winding nodes) do not pollute `signals`.
+    pub fn allocate_hidden_node(&mut self) -> usize {
+        let idx = self.idx_to_name.len() + self.num_hidden_nodes;
+        self.num_hidden_nodes += 1;
+        idx
+    }
+
     /// Look up an existing node index without inserting a new node into the MNA matrix.
     /// Returns `None` for ground (`gnd`/`0`) or nodes not present in the circuit.
     pub fn lookup_node(&self, name: &str) -> Option<usize> {
@@ -72,6 +82,10 @@ impl NodeMap {
     }
 
     pub fn num_nodes(&self) -> usize {
+        self.idx_to_name.len() + self.num_hidden_nodes
+    }
+
+    pub fn num_named_nodes(&self) -> usize {
         self.idx_to_name.len()
     }
 
@@ -291,6 +305,37 @@ impl MnaSystem {
             self.add_a(row, n, -1.0);
         }
         self.add_z(row, v);
+    }
+
+    /// Stamp an ideal 2-winding transformer constraint:
+    /// `(v(p1) - v(p2)) - n * (v(s1) - v(s2)) = 0`
+    /// with primary branch current `i_t` and secondary branch current `-n * i_t`.
+    pub fn stamp_transformer(
+        &mut self,
+        p1: Option<usize>,
+        p2: Option<usize>,
+        s1: Option<usize>,
+        s2: Option<usize>,
+        branch_idx: usize,
+        n: f64,
+    ) {
+        let row = self.num_nodes + branch_idx;
+        if let Some(p) = p1 {
+            self.add_a(p, row, 1.0);
+            self.add_a(row, p, 1.0);
+        }
+        if let Some(p) = p2 {
+            self.add_a(p, row, -1.0);
+            self.add_a(row, p, -1.0);
+        }
+        if let Some(s) = s1 {
+            self.add_a(s, row, -n);
+            self.add_a(row, s, -n);
+        }
+        if let Some(s) = s2 {
+            self.add_a(s, row, n);
+            self.add_a(row, s, n);
+        }
     }
 
     /// Factorize `A` into `P * A = L * U` with partial pivoting.

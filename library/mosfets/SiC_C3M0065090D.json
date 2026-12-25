@@ -1,0 +1,25 @@
+{
+  "part_id": "SiC_C3M0065090D",
+  "category": "MOSFET",
+  "manufacturer": "Wolfspeed",
+  "description": "900V 36A Silicon Carbide Power MOSFET (TO-247-3)",
+  "component_type": "MOSFET",
+  "params": {
+    "r_on": 0.065,
+    "r_off": 1e7,
+    "v_ds_max": 900,
+    "i_d_max": 36,
+    "v_gs_th": 2.1,
+    "q_g_nc": 30.4
+  },
+  "thermal": {
+    "e_on_mj": 0.045,
+    "e_off_mj": 0.015,
+    "v_ref": 400.0,
+    "i_ref": 20.0,
+    "r_th_jc": 1.0,
+    "r_th_ca": 8.0,
+    "t_amb": 25.0,
+    "t_j_max": 150.0
+  }
+}

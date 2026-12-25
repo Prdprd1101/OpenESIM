@@ -1,4 +1,10 @@
-import type { LintDiagnostic, SerialLogEntry, SignalMetrics, WaveformBinaryChunk } from "../bridge/engine_client";
+import type {
+  LintDiagnostic,
+  SerialLogEntry,
+  SignalMetrics,
+  ThermalSummary,
+  WaveformBinaryChunk,
+} from "../bridge/engine_client";
 
 export interface SimState {
   status: "idle" | "running" | "done" | "error";
@@ -8,6 +14,7 @@ export interface SimState {
   signals: string[];
   diagnostics: LintDiagnostic[];
   serialLogs: SerialLogEntry[];
+  thermalSummary: ThermalSummary | null;
   chunks: Record<string, WaveformBinaryChunk>;
   metrics: Record<string, SignalMetrics>;
 }
@@ -20,6 +27,7 @@ export function createInitialSimState(): SimState {
     signals: [],
     diagnostics: [],
     serialLogs: [],
+    thermalSummary: null,
     chunks: {},
     metrics: {},
   };

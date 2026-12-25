@@ -1,0 +1,21 @@
+{
+  "part_id": "half_bridge_leg",
+  "category": "Subcircuit",
+  "manufacturer": "KMUTT-ESIM",
+  "description": "Reusable Half-Bridge Inverter Leg (High-Side + Low-Side Switches with Complementary Anti-Parallel Diodes)",
+  "component_type": "Subcircuit",
+  "params": {
+    "r_on": 0.01,
+    "r_off": 1e6,
+    "v_f": 0.7
+  },
+  "subcircuit": {
+    "ports": ["vpos", "vneg", "mid", "g_hi", "g_lo"],
+    "electrical": [
+      { "id": "Q_hi", "type": "IdealSwitch", "nodes": ["vpos", "mid"], "gate": "g_hi", "params": { "r_on": 0.01, "r_off": 1e6 } },
+      { "id": "D_hi", "type": "IdealDiode", "nodes": ["mid", "vpos"], "params": { "v_f": 0.7, "r_on": 0.02, "r_off": 1e6 } },
+      { "id": "Q_lo", "type": "IdealSwitch", "nodes": ["mid", "vneg"], "gate": "g_lo", "params": { "r_on": 0.01, "r_off": 1e6 } },
+      { "id": "D_lo", "type": "IdealDiode", "nodes": ["vneg", "mid"], "params": { "v_f": 0.7, "r_on": 0.02, "r_off": 1e6 } }
+    ]
+  }
+}

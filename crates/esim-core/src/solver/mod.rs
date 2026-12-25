@@ -3,13 +3,17 @@
 pub mod events;
 pub mod mna;
 
+use crate::components::motors::{
+    BldcMotor, BldcParams, InductionMotor, InductionMotorParams, PmsmMotor, PmsmParams, Transformer,
+};
 use crate::components::passive::{Capacitor, Inductor, Resistor};
-use crate::components::sources::{DcSource, PwmGate};
+use crate::components::sources::{AcSource, Ammeter, DcSource, PulseVoltageSource, PwmGate};
 use crate::components::switches::{IdealDiode, IdealSwitch};
 use crate::components::{Component, IntegrationStage, TR_BDF2_GAMMA};
 use crate::controls::ControlGraph;
 use crate::linter::lint_circuit_result_with_base_dir;
 use crate::mcu::comm::SerialLogEntry;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::mcu::McuRuntime;
 use crate::schema::{CircuitFile, ElectricalComponent};
 use crate::solver::events::EventQueue;
@@ -18,7 +22,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 const MAX_PWL_ITERS: usize = 20;
 const MAX_STEP_HALVING_LEVELS: usize = 3;
@@ -67,6 +73,7 @@ pub fn run_simulation_with_options(
     circuit: &CircuitFile,
     options: &RunOptions,
 ) -> Result<SimulationResult, SolverError> {
+    #[cfg(not(target_arch = "wasm32"))]
     let start_instant = Instant::now();
 
     // 1. Canonicalize UI aliases/probes/PWMGate/SimControl non-destructively and lint
@@ -85,8 +92,25 @@ pub fn run_simulation_with_options(
     let mut control_graph = ControlGraph::from_defs(&canonical.controls)
         .map_err(|e| SolverError::ControlError(e.to_string()))?;
 
+    #[cfg(target_arch = "wasm32")]
+    if !canonical.mcu.is_empty() {
+        return Err(SolverError::McuCompileFailed(vec![
+            crate::linter::LintDiagnostic {
+                code: "MCU_DESKTOP_REQUIRED".to_string(),
+                severity: "error".to_string(),
+                message: "MCU C/C++ compilation requires Desktop Native app.".to_string(),
+                target_type: "mcu".to_string(),
+                target_id: canonical.mcu.first().map(|m| m.id.clone()),
+                node: None,
+                line: None,
+            },
+        ]));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     let mut mcu_runtimes: Vec<McuRuntime> = Vec::with_capacity(canonical.mcu.len());
     let mut mcu_output_signals: HashSet<String> = HashSet::new();
+    #[cfg(not(target_arch = "wasm32"))]
     for mcu_block in &canonical.mcu {
         let rt = McuRuntime::from_block(mcu_block, options.base_dir.as_deref())
             .map_err(SolverError::McuCompileFailed)?;
@@ -95,6 +119,8 @@ pub fn run_simulation_with_options(
         }
         mcu_runtimes.push(rt);
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = &mut mcu_output_signals;
 
     // 3. Build node map and native electrical components
     let mut node_map = NodeMap::new();
@@ -132,19 +158,81 @@ pub fn run_simulation_with_options(
                     branch_idx,
                 )));
             }
+            "ACSource" => {
+                let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let v_amp = elem
+                    .param_f64(&["v_amp", "V_amp", "amp", "Amp", "v_peak", "v", "V"])
+                    .or_else(|| {
+                        elem.param_f64(&["v_rms", "V_rms", "vrms"])
+                            .map(|rms| rms * std::f64::consts::SQRT_2)
+                    })
+                    .unwrap_or(10.0);
+                let freq = elem.param_f64(&["freq", "Freq", "f"]).unwrap_or(50.0);
+                let phase_deg = elem
+                    .param_f64(&["phase_deg", "phase", "Phase"])
+                    .unwrap_or(0.0);
+                let offset = elem
+                    .param_f64(&["offset", "v_dc", "dc", "DC"])
+                    .unwrap_or(0.0);
+                let branch_idx = node_map.allocate_branch();
+                components.push(Box::new(AcSource::new(
+                    elem.id.clone(),
+                    np,
+                    nn,
+                    v_amp,
+                    freq,
+                    phase_deg,
+                    offset,
+                    branch_idx,
+                )));
+            }
+            "CurrentProbe" => {
+                let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let branch_idx = node_map.allocate_branch();
+                components.push(Box::new(Ammeter::new(elem.id.clone(), np, nn, branch_idx)));
+            }
+            "PulseVoltageSource" => {
+                let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let v_low = elem.param_f64(&["v_low", "V_low", "vlow"]).unwrap_or(0.0);
+                let v_high = elem.param_f64(&["v_high", "V_high", "vhigh"]).unwrap_or(12.0);
+                let freq = elem.param_f64(&["freq", "Freq"]).unwrap_or(20_000.0);
+                let duty = elem.param_f64(&["duty", "Duty"]).unwrap_or(0.5);
+                let phase = elem.param_f64(&["phase", "Phase"]).unwrap_or(0.0);
+                let branch_idx = node_map.allocate_branch();
+                components.push(Box::new(PulseVoltageSource::new(
+                    elem.id.clone(),
+                    np,
+                    nn,
+                    v_low,
+                    v_high,
+                    freq,
+                    duty,
+                    phase,
+                    branch_idx,
+                )));
+            }
             "IdealSwitch" => {
                 let (na, nb) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
                 let r_on = elem.param_f64(&["r_on", "Ron"]).unwrap_or(1e-3);
                 let r_off = elem.param_f64(&["r_off", "Roff"]).unwrap_or(1e6);
 
-                // Check if gate references a ControlGraph or MCU output signal (closed-loop)
-                let control_gate_sig = elem
-                    .gate
-                    .as_deref()
-                    .filter(|g| control_graph.has_output(g) || mcu_output_signals.contains(*g))
-                    .map(|g| g.to_string());
+                // Check if gate is wired to an electrical node (`nodes[2]` preserved by canonicalize)
+                let elec_gate_node = elem
+                    .nodes
+                    .get(2)
+                    .map(|g| node_map.get_or_insert_node(g));
 
-                let gate = if control_gate_sig.is_some() {
+                // Check if gate references a ControlGraph or MCU output signal (closed-loop)
+                let control_gate_sig = if elec_gate_node.is_some() {
+                    None
+                } else {
+                    elem.gate
+                        .as_deref()
+                        .filter(|g| control_graph.has_output(g) || mcu_output_signals.contains(*g))
+                        .map(|g| g.to_string())
+                };
+
+                let gate = if elec_gate_node.is_some() || control_gate_sig.is_some() {
                     PwmGate::new(0.0, 0.0, 0.0)
                 } else {
                     let duty = elem.param_f64(&["duty", "Duty"]).unwrap_or(0.0);
@@ -157,7 +245,7 @@ pub fn run_simulation_with_options(
                     }
                 };
 
-                components.push(Box::new(IdealSwitch::new(
+                let mut sw = IdealSwitch::new(
                     elem.id.clone(),
                     na,
                     nb,
@@ -165,7 +253,14 @@ pub fn run_simulation_with_options(
                     r_off,
                     gate,
                     control_gate_sig,
-                )));
+                );
+                if let Some(n_gate) = elec_gate_node {
+                    let v_th = elem
+                        .param_f64(&["v_th", "Vth", "vth", "v_gs_th"])
+                        .unwrap_or(2.5);
+                    sw = sw.with_electrical_gate(n_gate, v_th);
+                }
+                components.push(Box::new(sw));
             }
             "IdealDiode" => {
                 let (na, nc) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
@@ -179,6 +274,92 @@ pub fn run_simulation_with_options(
                     v_f,
                     r_on,
                     r_off,
+                )));
+            }
+            "PMSM" => {
+                let [na, nb, nc] = three_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let params = PmsmParams {
+                    rs: elem.param_f64(&["rs", "Rs", "r_s"]).unwrap_or(0.5),
+                    ld: elem.param_f64(&["ld", "Ld", "l_d"]).unwrap_or(2e-3),
+                    lq: elem.param_f64(&["lq", "Lq", "l_q"]).unwrap_or(2e-3),
+                    psi_f: elem.param_f64(&["psi_f", "psi", "lambda_pm"]).unwrap_or(0.1),
+                    p: elem.param_f64(&["p", "pole_pairs", "P"]).unwrap_or(4.0),
+                    j: elem.param_f64(&["j", "J"]).unwrap_or(1e-3),
+                    b: elem.param_f64(&["b", "B"]).unwrap_or(1e-3),
+                    t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
+                };
+                components.push(Box::new(PmsmMotor::new(
+                    elem.id.clone(),
+                    na,
+                    nb,
+                    nc,
+                    params,
+                )));
+            }
+            "InductionMotor" | "IM" => {
+                let [na, nb, nc] = three_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let params = InductionMotorParams {
+                    rs: elem.param_f64(&["rs", "Rs", "r_s"]).unwrap_or(0.8),
+                    rr: elem.param_f64(&["rr", "Rr", "r_r"]).unwrap_or(0.6),
+                    ls: elem.param_f64(&["ls", "Ls", "l_s"]).unwrap_or(0.08),
+                    lr: elem.param_f64(&["lr", "Lr", "l_r"]).unwrap_or(0.08),
+                    lm: elem.param_f64(&["lm", "Lm", "l_m"]).unwrap_or(0.075),
+                    p: elem.param_f64(&["p", "pole_pairs", "P"]).unwrap_or(2.0),
+                    j: elem.param_f64(&["j", "J"]).unwrap_or(0.01),
+                    b: elem.param_f64(&["b", "B"]).unwrap_or(1e-3),
+                    t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
+                };
+                components.push(Box::new(InductionMotor::new(
+                    elem.id.clone(),
+                    na,
+                    nb,
+                    nc,
+                    params,
+                )));
+            }
+            "BLDC" => {
+                let [na, nb, nc] = three_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let ke = elem.param_f64(&["ke", "Ke", "k_e"]).unwrap_or(0.08);
+                let params = BldcParams {
+                    rs: elem.param_f64(&["rs", "Rs", "r_s"]).unwrap_or(0.5),
+                    ls: elem.param_f64(&["ls", "Ls", "l_s"]).unwrap_or(1e-3),
+                    ke,
+                    kt: elem.param_f64(&["kt", "Kt", "k_t"]).unwrap_or(ke),
+                    p: elem.param_f64(&["p", "pole_pairs", "P"]).unwrap_or(4.0),
+                    j: elem.param_f64(&["j", "J"]).unwrap_or(5e-4),
+                    b: elem.param_f64(&["b", "B"]).unwrap_or(5e-4),
+                    t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
+                };
+                components.push(Box::new(BldcMotor::new(
+                    elem.id.clone(),
+                    na,
+                    nb,
+                    nc,
+                    params,
+                )));
+            }
+            "Transformer" => {
+                let [np1, np2, ns1, ns2] = four_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let p_int = node_map.allocate_hidden_node();
+                let s_int = node_map.allocate_hidden_node();
+                let branch_idx = node_map.allocate_branch();
+                let n_ratio = elem.param_f64(&["n", "N", "ratio", "turns_ratio"]).unwrap_or(1.0);
+                let lm = elem.param_f64(&["lm", "Lm", "l_m"]).unwrap_or(0.1);
+                let r_pri = elem.param_f64(&["r_pri", "r1", "Rp"]).unwrap_or(1e-2);
+                let r_sec = elem.param_f64(&["r_sec", "r2", "Rs"]).unwrap_or(1e-2);
+                components.push(Box::new(Transformer::new(
+                    elem.id.clone(),
+                    np1,
+                    np2,
+                    ns1,
+                    ns2,
+                    p_int,
+                    s_int,
+                    branch_idx,
+                    n_ratio,
+                    lm,
+                    r_pri,
+                    r_sec,
                 )));
             }
             other => return Err(SolverError::UnsupportedComponent(other.to_string())),
@@ -243,6 +424,7 @@ pub fn run_simulation_with_options(
                     return Err(SolverError::Stopped);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(limit) = options.timeout {
                 if start_instant.elapsed() > limit {
                     return Err(SolverError::Timeout(limit.as_millis()));
@@ -250,9 +432,9 @@ pub fn run_simulation_with_options(
             }
         }
 
-        // Determine current step dt (first sample at t=0 uses Backward Euler operating point)
+        // Determine current step dt (step_idx == 0 solves exact t=0 operating point from IC)
         let (t_prev, dt) = if step_idx == 0 {
-            (0.0, dt_max)
+            (0.0, 0.0)
         } else {
             // Queue next discrete switching event from all electrical switches & control PWM blocks
             for comp in &components {
@@ -267,6 +449,7 @@ pub fn run_simulation_with_options(
                     event_queue.push(ev_t);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             for mcu in &mcu_runtimes {
                 if let Some(ev_t) = mcu.next_event_time(t) {
                     if ev_t <= t_stop {
@@ -287,33 +470,44 @@ pub fn run_simulation_with_options(
         if !control_graph.is_empty() {
             control_graph.evaluate_step(&mut ctrl_bus, dt, t);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_mcus = !mcu_runtimes.is_empty();
+        #[cfg(target_arch = "wasm32")]
+        let has_mcus = false;
+        #[cfg(not(target_arch = "wasm32"))]
         for mcu in &mut mcu_runtimes {
             mcu.tick_if_due(t, &ctrl_bus);
             mcu.evaluate_outputs(t, &mut ctrl_bus);
         }
-        if !control_graph.is_empty() || !mcu_runtimes.is_empty() {
+        if !control_graph.is_empty() || has_mcus {
             for comp in &mut components {
                 comp.apply_control_signals(&ctrl_bus, t);
             }
         }
 
-        // Advance electrical circuit with TR-BDF2 switching-discontinuity guard & PWL step-halving
-        let (sol, new_switch_bits) = advance_step_with_guard(
-            &mut mna,
-            &mut lu_cache,
-            &mut components,
-            t_prev,
-            dt,
-            t,
-            step_idx,
-            use_tr_bdf2,
-            options.use_lu_cache,
-            &prev_switch_bits,
-            &mut warnings,
-        )?;
+        // Advance electrical circuit:
+        // - step_idx == 0: exact t=0 operating point using `stamp_ic` (preserves v_init / i_init)
+        // - step_idx >= 1: TR-BDF2 / Backward Euler with discontinuity guard & PWL step-halving
+        let (sol, new_switch_bits) = if step_idx == 0 {
+            solve_initial_operating_point(&mut mna, &mut components, dt_max)?
+        } else {
+            advance_step_with_guard(
+                &mut mna,
+                &mut lu_cache,
+                &mut components,
+                t_prev,
+                dt,
+                t,
+                step_idx,
+                use_tr_bdf2,
+                options.use_lu_cache,
+                &prev_switch_bits,
+                &mut warnings,
+            )?
+        };
         prev_switch_bits = new_switch_bits;
 
-        // Record time, node voltages, component currents, and control outputs
+        // Record time, node voltages, component currents, extra probes, and control outputs
         time_vec.push(t);
         for (idx, name) in node_map.node_names().iter().enumerate() {
             let v = sol.node_voltage(Some(idx));
@@ -325,6 +519,13 @@ pub fn run_simulation_with_options(
 
         for comp in &components {
             if let Some((sig_name, val)) = comp.current_probe(&sol, dt) {
+                signals
+                    .entry(sig_name.clone())
+                    .or_insert_with(|| Vec::with_capacity(est_steps))
+                    .push(val);
+                ctrl_bus.insert(sig_name, val as f64);
+            }
+            for (sig_name, val) in comp.extra_probes(&sol, dt) {
                 signals
                     .entry(sig_name.clone())
                     .or_insert_with(|| Vec::with_capacity(est_steps))
@@ -355,15 +556,21 @@ pub fn run_simulation_with_options(
     }
 
     let mut serial_logs: Vec<SerialLogEntry> = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
     for mcu in &mut mcu_runtimes {
         serial_logs.extend(mcu.take_serial_logs());
     }
     serial_logs.sort_by(|a, b| a.time_sec.total_cmp(&b.time_sec));
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed_ms = start_instant.elapsed().as_millis();
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_ms: u128 = 0;
+
     Ok(SimulationResult {
         time: time_vec,
         signals,
-        elapsed_ms: start_instant.elapsed().as_millis(),
+        elapsed_ms,
         lu_cache_hits: lu_cache.hits,
         lu_cache_misses: lu_cache.misses,
         warnings,
@@ -409,6 +616,36 @@ fn restore_all(components: &mut [Box<dyn Component>], snap: &[Vec<f64>]) {
     for (c, s) in components.iter_mut().zip(snap.iter()) {
         c.restore_state(s);
     }
+}
+
+fn solve_initial_operating_point(
+    mna: &mut MnaSystem,
+    components: &mut [Box<dyn Component>],
+    dt_hint: f64,
+) -> Result<(MnaSolution, Vec<u64>), SolverError> {
+    let mut last_sol = None;
+    for _ in 0..MAX_PWL_ITERS {
+        mna.clear();
+        for comp in components.iter() {
+            comp.stamp_ic(mna, dt_hint, 0.0);
+        }
+        let sol = mna.solve()?;
+        let mut changed = false;
+        for comp in components.iter_mut() {
+            if comp.check_nonlinear_state(&sol) {
+                changed = true;
+            }
+        }
+        last_sol = Some(sol);
+        if !changed {
+            break;
+        }
+    }
+    // Note: Do NOT call `update_state` on C/L/motors so exact `v_init` / `i_init` are preserved
+    // entering step 1 (`t = dt`). Switch `last_on` reflects `t = 0`.
+    let sol = last_sol.unwrap();
+    let switch_bits = collect_switch_only_bitset(components, 0.0);
+    Ok((sol, switch_bits))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -615,6 +852,45 @@ fn two_nodes(
     let a = node_map.get_or_insert_node(&nodes[0]);
     let b = node_map.get_or_insert_node(&nodes[1]);
     Ok((a, b))
+}
+
+type NodeOpt = Option<usize>;
+
+fn three_nodes(
+    node_map: &mut NodeMap,
+    comp_id: &str,
+    nodes: &[String],
+) -> Result<[NodeOpt; 3], SolverError> {
+    if nodes.len() < 3 {
+        return Err(SolverError::InvalidComponent {
+            id: comp_id.to_string(),
+            reason: format!("expected 3 nodes, got {}", nodes.len()),
+        });
+    }
+    Ok([
+        node_map.get_or_insert_node(&nodes[0]),
+        node_map.get_or_insert_node(&nodes[1]),
+        node_map.get_or_insert_node(&nodes[2]),
+    ])
+}
+
+fn four_nodes(
+    node_map: &mut NodeMap,
+    comp_id: &str,
+    nodes: &[String],
+) -> Result<[NodeOpt; 4], SolverError> {
+    if nodes.len() < 4 {
+        return Err(SolverError::InvalidComponent {
+            id: comp_id.to_string(),
+            reason: format!("expected 4 nodes, got {}", nodes.len()),
+        });
+    }
+    Ok([
+        node_map.get_or_insert_node(&nodes[0]),
+        node_map.get_or_insert_node(&nodes[1]),
+        node_map.get_or_insert_node(&nodes[2]),
+        node_map.get_or_insert_node(&nodes[3]),
+    ])
 }
 
 fn req_param(elem: &ElectricalComponent, keys: &[&str]) -> Result<f64, SolverError> {
@@ -1689,5 +1965,592 @@ void loop() {
         let fb_res = run_simulation(&fallback).unwrap();
         let fb_m = compute_metrics_window(&fb_res.time, &fb_res.signals["diff:vin,mid"], None, None);
         assert!((fb_m.avg - 12.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_t0_initial_condition_v_init_and_parallel_dc_source() {
+        // 1. RC discharging from v_init = 5.0V: at t = 0.0, vc[0] must be exactly ~5.0V (no dt offset)
+        let rc = CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 1e-5,
+                t_stop: 0.002,
+                solver: "backward_euler".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "C1".into(),
+                    comp_type: "Capacitor".into(),
+                    nodes: vec!["vc".into(), "gnd".into()],
+                    gate: None,
+                    params: [
+                        ("c".into(), ParamValue::from(1e-6)),
+                        ("v_init".into(), ParamValue::from(5.0)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vc".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(1000.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vc)".into()],
+        };
+        let res = run_simulation(&rc).unwrap();
+        assert_eq!(res.time[0], 0.0);
+        assert!(
+            (res.signals["vc"][0] as f64 - 5.0).abs() < 1e-3,
+            "Expected vc(t=0) = 5.0V, got {:.6}V",
+            res.signals["vc"][0]
+        );
+
+        // 2. Capacitor with v_init=0 directly in parallel with DCSource must NOT cause VOLTAGE_LOOP/SingularMatrix
+        let parallel_dc = CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 1e-5,
+                t_stop: 5e-4,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vp".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "C1".into(),
+                    comp_type: "Capacitor".into(),
+                    nodes: vec!["vp".into(), "gnd".into()],
+                    gate: None,
+                    params: [
+                        ("c".into(), ParamValue::from(100e-6)),
+                        ("v_init".into(), ParamValue::from(0.0)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vp".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vp)".into()],
+        };
+        let res_p = run_simulation(&parallel_dc).unwrap();
+        assert!((res_p.signals["vp"][0] as f64 - 24.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_transformer_turns_ratio_and_isolation() {
+        // 100V DC switched via simple inverter (or step-down n=2.0 -> 50V across Rload=25 ohm -> Is=2A, Ip=1A)
+        let circuit = CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 5e-6,
+                t_stop: 0.002,
+                solver: "backward_euler".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "Vp".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vpos".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "T1".into(),
+                    comp_type: "Transformer".into(),
+                    nodes: vec!["vpos".into(), "gnd".into(), "vs".into(), "gnd_s".into()],
+                    gate: None,
+                    params: [
+                        ("n".into(), ParamValue::from(2.0)),
+                        ("lm".into(), ParamValue::from(1.0)),
+                        ("r_pri".into(), ParamValue::from(1e-3)),
+                        ("r_sec".into(), ParamValue::from(1e-3)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "Rload".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vs".into(), "gnd_s".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(25.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+                ElectricalComponent {
+                    id: "GND2".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd_s".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vs)".into(), "T1.ip".into(), "T1.is".into()],
+        };
+        let res = run_simulation(&circuit).unwrap();
+        let vs_last = *res.signals["vs"].last().unwrap() as f64;
+        let gnd_s_last = *res.signals["gnd_s"].last().unwrap() as f64;
+        let v_sec = vs_last - gnd_s_last;
+        let is_last = *res.signals["T1.is"].last().unwrap() as f64;
+        assert!(
+            (v_sec - 50.0).abs() < 0.2,
+            "Expected secondary voltage ~50V (n=2.0), got {:.3}V (vs={:.3}V, gnd_s={:.3}V)",
+            v_sec,
+            vs_last,
+            gnd_s_last
+        );
+        assert!(
+            (is_last - 2.0).abs() < 0.05,
+            "Expected secondary current ~2A, got {:.3}A",
+            is_last
+        );
+    }
+
+    #[test]
+    fn test_pmsm_foc_example_runs_and_spins() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ex_path = manifest_dir
+            .join("..")
+            .join("..")
+            .join("examples")
+            .join("pmsm_foc_drive.esim.json");
+        let raw = std::fs::read_to_string(&ex_path).expect("Read pmsm_foc_drive.esim.json");
+        let circuit: CircuitFile = serde_json::from_str(&raw).expect("Parse pmsm_foc_drive");
+        let lint = lint_circuit_result(&circuit);
+        assert!(
+            lint.valid && lint.diagnostics.is_empty(),
+            "pmsm_foc_drive.esim.json lint issues: {:?}",
+            lint.diagnostics
+        );
+        let res = run_simulation(&circuit).expect("pmsm_foc_drive simulation failed");
+        let rpm = &res.signals["M1.rpm"];
+        let max_rpm = rpm.iter().copied().fold(0.0_f32, f32::max);
+        let torque = &res.signals["M1.torque_e"];
+        let max_t = torque.iter().copied().map(f32::abs).fold(0.0_f32, f32::max);
+        assert!(max_rpm > 100.0, "Expected PMSM to accelerate, max rpm = {}", max_rpm);
+        assert!(max_t > 0.1, "Expected PMSM electromagnetic torque, max |Te| = {}", max_t);
+    }
+
+    #[test]
+    fn test_induction_motor_and_bldc_spin_under_3ph_inverter() {
+        let make_drive = |motor_type: &str, params: BTreeMap<String, ParamValue>| CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 10e-6,
+                t_stop: 0.05,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "Vp".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vpos".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "Vn".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["gnd".into(), "vneg".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+                ElectricalComponent { id: "Sa_hi".into(), comp_type: "IdealSwitch".into(), nodes: vec!["vpos".into(), "va".into()], gate: Some("ga_hi".into()), params: [("r_on".into(), ParamValue::from(1e-3)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect() },
+                ElectricalComponent { id: "Sa_lo".into(), comp_type: "IdealSwitch".into(), nodes: vec!["va".into(), "vneg".into()], gate: Some("ga_lo".into()), params: [("r_on".into(), ParamValue::from(1e-3)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect() },
+                ElectricalComponent { id: "Sb_hi".into(), comp_type: "IdealSwitch".into(), nodes: vec!["vpos".into(), "vb".into()], gate: Some("gb_hi".into()), params: [("r_on".into(), ParamValue::from(1e-3)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect() },
+                ElectricalComponent { id: "Sb_lo".into(), comp_type: "IdealSwitch".into(), nodes: vec!["vb".into(), "vneg".into()], gate: Some("gb_lo".into()), params: [("r_on".into(), ParamValue::from(1e-3)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect() },
+                ElectricalComponent { id: "Sc_hi".into(), comp_type: "IdealSwitch".into(), nodes: vec!["vpos".into(), "vc".into()], gate: Some("gc_hi".into()), params: [("r_on".into(), ParamValue::from(1e-3)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect() },
+                ElectricalComponent { id: "Sc_lo".into(), comp_type: "IdealSwitch".into(), nodes: vec!["vc".into(), "vneg".into()], gate: Some("gc_lo".into()), params: [("r_on".into(), ParamValue::from(1e-3)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect() },
+                ElectricalComponent { id: "M1".into(), comp_type: motor_type.into(), nodes: vec!["va".into(), "vb".into(), "vc".into()], gate: None, params },
+            ],
+            controls: vec![
+                ControlBlockDef { id: "SinA".into(), block_type: "SineSource".into(), inputs: vec![], out: "ra".into(), params: [("amp".into(), ParamValue::from(0.8)), ("freq".into(), ParamValue::from(50.0)), ("phase_deg".into(), ParamValue::from(0.0))].into_iter().collect() },
+                ControlBlockDef { id: "SinB".into(), block_type: "SineSource".into(), inputs: vec![], out: "rb".into(), params: [("amp".into(), ParamValue::from(0.8)), ("freq".into(), ParamValue::from(50.0)), ("phase_deg".into(), ParamValue::from(-120.0))].into_iter().collect() },
+                ControlBlockDef { id: "SinC".into(), block_type: "SineSource".into(), inputs: vec![], out: "rc".into(), params: [("amp".into(), ParamValue::from(0.8)), ("freq".into(), ParamValue::from(50.0)), ("phase_deg".into(), ParamValue::from(-240.0))].into_iter().collect() },
+                ControlBlockDef { id: "PAh".into(), block_type: "PWM".into(), inputs: vec!["ra".into()], out: "ga_hi".into(), params: [("freq".into(), ParamValue::from(5000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0))].into_iter().collect() },
+                ControlBlockDef { id: "PAl".into(), block_type: "PWM".into(), inputs: vec!["ra".into()], out: "ga_lo".into(), params: [("freq".into(), ParamValue::from(5000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(1.0))].into_iter().collect() },
+                ControlBlockDef { id: "PBh".into(), block_type: "PWM".into(), inputs: vec!["rb".into()], out: "gb_hi".into(), params: [("freq".into(), ParamValue::from(5000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0))].into_iter().collect() },
+                ControlBlockDef { id: "PBl".into(), block_type: "PWM".into(), inputs: vec!["rb".into()], out: "gb_lo".into(), params: [("freq".into(), ParamValue::from(5000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(1.0))].into_iter().collect() },
+                ControlBlockDef { id: "PCh".into(), block_type: "PWM".into(), inputs: vec!["rc".into()], out: "gc_hi".into(), params: [("freq".into(), ParamValue::from(5000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0))].into_iter().collect() },
+                ControlBlockDef { id: "PCl".into(), block_type: "PWM".into(), inputs: vec!["rc".into()], out: "gc_lo".into(), params: [("freq".into(), ParamValue::from(5000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(1.0))].into_iter().collect() },
+            ],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["M1.rpm".into()],
+        };
+
+        let im = make_drive("InductionMotor", [
+            ("rs".into(), ParamValue::from(0.8)),
+            ("rr".into(), ParamValue::from(0.6)),
+            ("ls".into(), ParamValue::from(0.08)),
+            ("lr".into(), ParamValue::from(0.08)),
+            ("lm".into(), ParamValue::from(0.075)),
+            ("p".into(), ParamValue::from(2.0)),
+            ("j".into(), ParamValue::from(0.005)),
+            ("b".into(), ParamValue::from(0.001)),
+            ("t_load".into(), ParamValue::from(0.0)),
+        ].into_iter().collect());
+        let res_im = run_simulation(&im).unwrap();
+        let rpm_im = *res_im.signals["M1.rpm"].last().unwrap();
+        assert!(rpm_im > 10.0, "Expected InductionMotor to spin, got {} RPM", rpm_im);
+
+        let bldc = make_drive("BLDC", [
+            ("rs".into(), ParamValue::from(0.5)),
+            ("ls".into(), ParamValue::from(1e-3)),
+            ("ke".into(), ParamValue::from(0.08)),
+            ("kt".into(), ParamValue::from(0.08)),
+            ("p".into(), ParamValue::from(4.0)),
+            ("j".into(), ParamValue::from(0.0005)),
+            ("b".into(), ParamValue::from(0.0005)),
+            ("t_load".into(), ParamValue::from(0.0)),
+        ].into_iter().collect());
+        let res_bldc = run_simulation(&bldc).unwrap();
+        let max_t = res_bldc.signals["M1.torque_e"]
+            .iter()
+            .copied()
+            .map(f32::abs)
+            .fold(0.0_f32, f32::max);
+        assert!(max_t > 0.1, "Expected BLDC to generate torque, max |Te| = {}", max_t);
+    }
+
+    #[test]
+    fn test_current_probe_custom_name_and_preserves_vout() {
+        // (a) CurrentProbe renamed to "I(load)" measures exact 2.4 A through 24V / 10 ohm
+        let simple = CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 1e-5,
+                t_stop: 1e-3,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "IP1".into(),
+                    comp_type: "CurrentProbe".into(),
+                    nodes: vec!["vin".into(), "net_load".into()],
+                    gate: None,
+                    params: [("Name".into(), ParamValue::from("I(load)"))]
+                        .into_iter()
+                        .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["net_load".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec![],
+        };
+        let lint_s = lint_circuit_result(&simple);
+        assert!(lint_s.valid && lint_s.diagnostics.is_empty(), "{:?}", lint_s.diagnostics);
+        let probes = simple.resolved_probe_signals();
+        assert_eq!(probes, vec![("I(load)".to_string(), "IP1.i".to_string())]);
+        let res_s = run_simulation(&simple).unwrap();
+        let i_load = *res_s.signals["IP1.i"].last().unwrap() as f64;
+        assert!(
+            (i_load - 2.4).abs() < 1e-3,
+            "Expected I(load) = 2.4 A, got {:.4} A",
+            i_load
+        );
+
+        // (b) CurrentProbe placed next to `vout` in closed-loop Buck+PI does NOT erase `vout`
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pi_path = manifest_dir
+            .join("..")
+            .join("..")
+            .join("examples")
+            .join("buck_closed_loop_pi.esim.json");
+        let raw = std::fs::read_to_string(&pi_path).unwrap();
+        let pi_circuit: CircuitFile = serde_json::from_str(&raw).unwrap();
+        let lint_pi = lint_circuit_result(&pi_circuit);
+        assert!(
+            lint_pi.valid && lint_pi.diagnostics.is_empty(),
+            "buck_closed_loop_pi with real CurrentProbe/VoltageProbe failed lint: {:?}",
+            lint_pi.diagnostics
+        );
+        let res_pi = run_simulation(&pi_circuit).unwrap();
+        let vout_m = compute_metrics_window(&res_pi.time, &res_pi.signals["vout"], Some(0.022), None);
+        let il_m = compute_metrics_window(&res_pi.time, &res_pi.signals["IP1.i"], Some(0.022), None);
+        assert!((vout_m.avg - 12.0).abs() < 0.25, "Expected Vout ~12V, got {:.3}V", vout_m.avg);
+        assert!((il_m.avg - 1.2).abs() < 0.05, "Expected IP1.i ~1.2A, got {:.3}A", il_m.avg);
+    }
+
+    #[test]
+    fn test_electrical_high_z_gate_on_mosfet() {
+        // DCSource (24V) -> R_gate (10k) -> MOSFET.gate: no FLOATING_NODE, MOSFET turns ON cleanly
+        let circuit = CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 1e-5,
+                t_stop: 1e-3,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "R2".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vin".into(), "g_node".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10_000.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "S1".into(),
+                    comp_type: "MOSFET".into(),
+                    nodes: vec!["vin".into(), "vout".into(), "g_node".into()],
+                    gate: None,
+                    params: [
+                        ("r_on".into(), ParamValue::from(1e-3)),
+                        ("r_off".into(), ParamValue::from(1e6)),
+                        ("v_th".into(), ParamValue::from(2.5)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vout".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vout)".into(), "V(g_node)".into()],
+        };
+        let lint = lint_circuit_result(&circuit);
+        assert!(
+            lint.valid && lint.diagnostics.is_empty(),
+            "Expected 0 lint errors/warnings for R2->MOSFET.gate, got: {:?}",
+            lint.diagnostics
+        );
+        let res = run_simulation(&circuit).unwrap();
+        let vout = *res.signals["vout"].last().unwrap() as f64;
+        let vgate = *res.signals["g_node"].last().unwrap() as f64;
+        assert!((vgate - 24.0).abs() < 0.05, "Expected V(g_node) ~24V, got {:.3}V", vgate);
+        assert!((vout - 24.0).abs() < 0.05, "Expected MOSFET ON (Vout ~24V), got {:.3}V", vout);
+    }
+
+    #[test]
+    fn test_pulse_voltage_source_load_and_mosfet_gate() {
+        // PulseVoltageSource (0..12V, 10kHz, duty=0.5) drives MOSFET gate through Rg=100 ohm
+        let circuit = CircuitFile {
+            schema_version: "0.2".into(),
+            simulation: SimulationConfig {
+                dt_max: 2e-6,
+                t_stop: 2e-3,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "Vbus".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "Vpulse".into(),
+                    comp_type: "PulseVoltageSource".into(),
+                    nodes: vec!["vg_src".into(), "gnd".into()],
+                    gate: None,
+                    params: [
+                        ("v_low".into(), ParamValue::from(0.0)),
+                        ("v_high".into(), ParamValue::from(12.0)),
+                        ("freq".into(), ParamValue::from(10_000.0)),
+                        ("duty".into(), ParamValue::from(0.5)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "Rg".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vg_src".into(), "vg".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "Q1".into(),
+                    comp_type: "MOSFET".into(),
+                    nodes: vec!["vin".into(), "vload".into(), "vg".into()],
+                    gate: None,
+                    params: [
+                        ("r_on".into(), ParamValue::from(1e-3)),
+                        ("r_off".into(), ParamValue::from(1e6)),
+                        ("v_th".into(), ParamValue::from(2.5)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "Rload".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vload".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vload)".into(), "V(vg)".into()],
+        };
+        let lint = lint_circuit_result(&circuit);
+        assert!(
+            lint.valid && lint.diagnostics.is_empty(),
+            "PulseVoltageSource + MOSFET lint issues: {:?}",
+            lint.diagnostics
+        );
+        let res = run_simulation(&circuit).unwrap();
+        let m_load = compute_metrics_window(&res.time, &res.signals["vload"], Some(0.001), None);
+        let m_vg = compute_metrics_window(&res.time, &res.signals["vg"], Some(0.001), None);
+        assert!((m_vg.avg - 6.0).abs() < 0.2, "Expected V(vg) avg ~6V, got {:.3}V", m_vg.avg);
+        assert!((m_load.avg - 12.0).abs() < 0.3, "Expected V(vload) avg ~12V, got {:.3}V", m_load.avg);
+        assert!(m_load.max > 23.5 && m_load.min < 0.1);
+    }
+
+    #[test]
+    fn test_ac_source_rms_and_phase() {
+        // ACVoltageSource with v_rms = 230V, freq = 50Hz across R1 = 23 ohm -> V_rms=230V, I_rms=10A
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 50e-6,
+                t_stop: 0.04,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "VAC1".into(),
+                    comp_type: "ACVoltageSource".into(),
+                    nodes: vec!["vac".into(), "gnd".into()],
+                    gate: None,
+                    params: [
+                        ("v_rms".into(), ParamValue::from(230.0)),
+                        ("freq".into(), ParamValue::from(50.0)),
+                        ("phase".into(), ParamValue::from(0.0)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vac".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(23.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vac)".into(), "I(R1)".into()],
+        };
+        let lint = lint_circuit_result(&circuit);
+        assert!(lint.valid && lint.diagnostics.is_empty(), "{:?}", lint.diagnostics);
+        let res = run_simulation(&circuit).unwrap();
+        let mv = compute_metrics_window(&res.time, &res.signals["vac"], Some(0.02), Some(0.04));
+        let mi = compute_metrics_window(&res.time, &res.signals["R1.i"], Some(0.02), Some(0.04));
+        assert!((mv.rms - 230.0).abs() < 0.5, "Expected V_rms ~230V, got {:.2}V", mv.rms);
+        assert!((mi.rms - 10.0).abs() < 0.05, "Expected I_rms ~10A, got {:.3}A", mi.rms);
+        assert!(mv.overshoot_pct.is_none(), "Pure AC voltage should have overshoot_pct == None");
     }
 }

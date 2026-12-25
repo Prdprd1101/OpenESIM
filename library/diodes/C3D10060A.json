@@ -1,0 +1,25 @@
+{
+  "part_id": "C3D10060A",
+  "category": "Diode",
+  "manufacturer": "Wolfspeed",
+  "description": "600V 10A Zero-Recovery SiC Schottky Diode (TO-220-2)",
+  "component_type": "IdealDiode",
+  "params": {
+    "v_f": 1.5,
+    "r_on": 0.06,
+    "r_off": 1e7,
+    "v_rrm": 600,
+    "i_f_avg": 10,
+    "t_rr_ns": 0
+  },
+  "thermal": {
+    "e_on_mj": 0.0,
+    "e_off_mj": 0.005,
+    "v_ref": 400.0,
+    "i_ref": 10.0,
+    "r_th_jc": 1.1,
+    "r_th_ca": 10.0,
+    "t_amb": 25.0,
+    "t_j_max": 175.0
+  }
+}

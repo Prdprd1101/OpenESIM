@@ -1,4 +1,5 @@
 use esim_core::solver::SimulationResult;
+use esim_core::thermal::ThermalSummary;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ pub struct StoredRun {
     pub circuit_name: String,
     pub solver: String,
     pub t_stop: f64,
+    pub thermal: Option<ThermalSummary>,
 }
 
 impl StoredRun {

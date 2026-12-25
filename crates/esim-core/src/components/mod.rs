@@ -1,5 +1,6 @@
 //! Native Rust Component Trait and Electrical Models (Phase 2: Backward Euler + TR-BDF2).
 
+pub mod motors;
 pub mod passive;
 pub mod sources;
 pub mod switches;
@@ -26,6 +27,13 @@ pub trait Component: Send + Sync {
 
     /// Stamp linearized companion model into the MNA matrix for Backward Euler.
     fn stamp(&self, mna: &mut MnaSystem, dt: f64, time: f64);
+
+    /// Stamp linearized companion model at `t = 0` initial operating point.
+    /// Reactive components override this to enforce exact initial conditions (`v_init`, `i_init`)
+    /// without creating a `VOLTAGE_LOOP` singularity when paralleled with a `DCSource`.
+    fn stamp_ic(&self, mna: &mut MnaSystem, dt: f64, time: f64) {
+        self.stamp(mna, dt, time);
+    }
 
     /// Stamp linearized companion model for a specific integration stage (Backward Euler / TR-BDF2).
     fn stamp_stage(&self, mna: &mut MnaSystem, dt: f64, time: f64, _stage: IntegrationStage) {
@@ -68,6 +76,11 @@ pub trait Component: Send + Sync {
     /// Optional branch/element current probe `(signal_name, value)` e.g. `("L1.i", i_l)`.
     fn current_probe(&self, _solution: &MnaSolution, _dt: f64) -> Option<(String, f32)> {
         None
+    }
+
+    /// Optional extra probe signals (e.g. motor `rpm`, `torque_e`, `id`, `iq`, `theta_e`, `ia/ib/ic`).
+    fn extra_probes(&self, _solution: &MnaSolution, _dt: f64) -> Vec<(String, f32)> {
+        Vec::new()
     }
 
     /// Snapshot internal state for clean rollback during PWL step halving or TR-BDF2 fallback.

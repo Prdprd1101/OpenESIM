@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from "react";
-import type { EngineCapabilities, LintDiagnostic, SerialLogEntry } from "../bridge/engine_client";
+import type {
+  EngineCapabilities,
+  LintDiagnostic,
+  SerialLogEntry,
+  ThermalSummary,
+} from "../bridge/engine_client";
 import { serializeCircuitJson } from "../canvas/netlist_sync";
 import type { RightDockTab } from "../state/ui_store";
 import type { CircuitFile } from "../types/schema";
 import { CodeEditorPanel } from "./CodeEditorPanel";
+import { ThermalPanel } from "./ThermalPanel";
 
 interface RightInspectorDockProps {
   open: boolean;
@@ -11,6 +17,7 @@ interface RightInspectorDockProps {
   circuit: CircuitFile;
   diagnostics: LintDiagnostic[];
   serialLogs: SerialLogEntry[];
+  thermalSummary: ThermalSummary | null;
   focusCodeLine: number | null;
   capabilities: EngineCapabilities | null;
   externalMcuCode?: string;
@@ -50,6 +57,7 @@ export const RightInspectorDock: React.FC<RightInspectorDockProps> = ({
   circuit,
   diagnostics,
   serialLogs,
+  thermalSummary,
   focusCodeLine,
   capabilities,
   externalMcuCode,
@@ -110,10 +118,20 @@ export const RightInspectorDock: React.FC<RightInspectorDockProps> = ({
           {mcuTabLabel}
         </div>
         <div
+          className={`rdock-tab ${activeTab === "thermal" ? "active" : ""}`}
+          onClick={() => onSwitchTab("thermal")}
+          title="Thermal & Switching Loss Analysis"
+        >
+          Thermal
+          {thermalSummary?.devices.some((d) => d.overTemp) && (
+            <span className="rdock-alert-dot" title="Over-Temperature Warning" />
+          )}
+        </div>
+        <div
           className={`rdock-tab ${activeTab === "json" ? "active" : ""}`}
           onClick={() => onSwitchTab("json")}
         >
-          JSON (.esim.json)
+          JSON
         </div>
       </div>
 
@@ -141,6 +159,10 @@ export const RightInspectorDock: React.FC<RightInspectorDockProps> = ({
           onCreateExternalFile={onCreateExternalFile}
         />
         <div id="serial-monitor">{serialText}</div>
+      </div>
+
+      <div className={`rdock-pane ${activeTab === "thermal" ? "active" : ""}`}>
+        <ThermalPanel summary={thermalSummary} />
       </div>
 
       <div className={`rdock-pane ${activeTab === "json" ? "active" : ""}`}>

@@ -12,16 +12,19 @@ import { parseEngValue } from "../types/schema";
 import { CurvesDialog } from "./CurvesDialog";
 import { SerialMonitor } from "./SerialMonitor";
 import {
-  drawSimviewPlot,
+  drawSimviewBasePlot,
+  drawSimviewOverlay,
   exportSimviewSvg,
+  PLOT_PAD_B,
   PLOT_PAD_L,
   PLOT_PAD_R,
+  PLOT_PAD_T,
 } from "./plot_renderer";
 import {
   addSimviewScreen,
   createDefaultFftSettings,
-  createInitialScreens,
   getSignalStyle,
+  reconcileScreensForSignals,
   removeSimviewScreen,
   setScreenSignals,
   setScreenYAxis,
@@ -36,6 +39,8 @@ interface SimviewModalProps {
   fileName: string;
   tStop: number;
   signals: string[];
+  initialScreens?: SimviewScreen[];
+  onScreensChange?: (screens: SimviewScreen[]) => void;
   serialLogs?: SerialLogEntry[];
   chunks: Record<string, WaveformBinaryChunk>;
   metrics: Record<string, SignalMetrics>;
@@ -57,6 +62,8 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   fileName,
   tStop,
   signals,
+  initialScreens,
+  onScreensChange,
   serialLogs = [],
   chunks: initialChunks,
   metrics: initialMetrics,
@@ -71,10 +78,19 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   onStatus,
   onClose,
 }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
-  const [screens, setScreens] = useState<SimviewScreen[]>(() => createInitialScreens(signals));
+  const [screens, setScreens] = useState<SimviewScreen[]>(() =>
+    reconcileScreensForSignals(initialScreens, signals),
+  );
+  const onScreensChangeRef = useRef(onScreensChange);
+  onScreensChangeRef.current = onScreensChange;
+
+  useEffect(() => {
+    onScreensChangeRef.current?.(screens);
+  }, [screens]);
   const [activeChunks, setActiveChunks] = useState<Record<string, WaveformBinaryChunk>>(initialChunks);
   const [fftMap, setFftMap] = useState<Record<string, FftSpectrum>>({});
   const [fftSettings, setFftSettings] = useState<FftViewSettings>(createDefaultFftSettings);
@@ -82,12 +98,14 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   const [fMaxInput, setFMaxInput] = useState("");
   const [cursorsOn, setCursorsOn] = useState(true);
   const [zoomMode, setZoomMode] = useState(false);
+  const [panMode, setPanMode] = useState(false);
   const [fftOn, setFftOn] = useState(false);
   const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null);
   const [zoomDragNorm, setZoomDragNorm] = useState<{ start: number; end: number } | null>(null);
   const [x1Norm, setX1Norm] = useState(0.25);
   const [x2Norm, setX2Norm] = useState(0.72);
   const [curvesModalOpen, setCurvesModalOpen] = useState(false);
+  const [curvesModalScreenId, setCurvesModalScreenId] = useState<string | undefined>(undefined);
   const [yAxisModalOpen, setYAxisModalOpen] = useState(false);
   const [serialOpen, setSerialOpen] = useState(false);
   const [windowMetrics, setWindowMetrics] = useState<Record<string, SignalMetrics>>(initialMetrics);
@@ -99,20 +117,42 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   const draggingCursorRef = useRef<"x1" | "x2" | null>(null);
   const zoomStartRef = useRef<number | null>(null);
   const zoomDragRef = useRef<{ start: number; end: number } | null>(null);
+  const panStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    tStart: number;
+    tEnd: number;
+    screenId?: string;
+    yMin?: number | null;
+    yMax?: number | null;
+  } | null>(null);
+  const rafMoveRef = useRef<number | null>(null);
+
+  const displayedSignals = useMemo(
+    () => Array.from(new Set(screens.flatMap((s) => s.signals))),
+    [screens],
+  );
+  const displayedSignalsKey = useMemo(
+    () => JSON.stringify(displayedSignals),
+    [displayedSignals],
+  );
 
   useEffect(() => {
     setActiveChunks(initialChunks);
   }, [initialChunks]);
 
+  // Lazy Fetch ONLY displayedSignals when zooming (Phase 5.1)
   useEffect(() => {
     if (!zoomRange) {
       setActiveChunks(initialChunks);
       return;
     }
+    const activeSigs = JSON.parse(displayedSignalsKey) as string[];
+    if (activeSigs.length === 0) return;
     let cancelled = false;
     const pixelWidth = Math.max(400, wrapRef.current?.clientWidth ?? 800);
     Promise.all(
-      signals.map(async (sig) => {
+      activeSigs.map(async (sig) => {
         const ch = await engine.getWaveformChunk({
           runId,
           signal: sig,
@@ -125,41 +165,45 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
       }),
     ).then((entries) => {
       if (!cancelled) {
-        setActiveChunks(Object.fromEntries(entries));
+        setActiveChunks((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [zoomRange, signals, engine, runId, initialChunks]);
+  }, [zoomRange, displayedSignalsKey, engine, runId, initialChunks]);
 
+  // Lazy Fetch FFT ONLY for displayedSignals (Phase 5.1)
   useEffect(() => {
     if (!fftOn) return;
+    const activeSigs = JSON.parse(displayedSignalsKey) as string[];
+    if (activeSigs.length === 0) return;
     let cancelled = false;
     const tStart = zoomRange?.tStart;
     const tEnd = zoomRange?.tEnd;
     Promise.all(
-      signals.map(async (sig) => {
+      activeSigs.map(async (sig) => {
         const spec = await engine.getFft(runId, sig, tStart, tEnd);
         return [sig, spec] as const;
       }),
     ).then((entries) => {
       if (!cancelled) {
-        setFftMap(Object.fromEntries(entries));
+        setFftMap((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [fftOn, signals, engine, runId, zoomRange]);
+  }, [fftOn, displayedSignalsKey, engine, runId, zoomRange]);
 
+  // Layer 1: Static Waveform Base Canvas (NO x1Norm / x2Norm / zoomDragNorm deps!)
   useEffect(() => {
     if (minimized) return;
-    const draw = () => {
-      const canvas = canvasRef.current;
+    const drawBase = () => {
+      const canvas = baseCanvasRef.current;
       const wrap = wrapRef.current;
       if (!canvas || !wrap) return;
-      drawSimviewPlot(canvas, wrap.clientWidth, wrap.clientHeight, {
+      drawSimviewBasePlot(canvas, wrap.clientWidth, wrap.clientHeight, {
         screens,
         allSignals: signals,
         chunks: activeChunks,
@@ -168,16 +212,16 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
         theme,
         fftOn,
         cursorsOn,
-        x1Norm,
-        x2Norm,
+        x1Norm: 0,
+        x2Norm: 0,
         zoomRange,
-        zoomDragNorm,
+        zoomDragNorm: null,
         tStop,
       });
     };
-    draw();
-    window.addEventListener("resize", draw);
-    return () => window.removeEventListener("resize", draw);
+    drawBase();
+    window.addEventListener("resize", drawBase);
+    return () => window.removeEventListener("resize", drawBase);
   }, [
     minimized,
     screens,
@@ -188,33 +232,103 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     theme,
     fftOn,
     cursorsOn,
-    x1Norm,
-    x2Norm,
     zoomRange,
-    zoomDragNorm,
     tStop,
     mode,
   ]);
 
+  // Layer 2: Transparent Cursor & Zoom Box Overlay Canvas (60fps clearRect, zero curve redraw!)
+  useEffect(() => {
+    if (minimized) return;
+    const drawOverlay = () => {
+      const canvas = overlayCanvasRef.current;
+      const wrap = wrapRef.current;
+      if (!canvas || !wrap) return;
+      drawSimviewOverlay(canvas, wrap.clientWidth, wrap.clientHeight, {
+        theme,
+        fftOn,
+        cursorsOn,
+        x1Norm,
+        x2Norm,
+        zoomDragNorm,
+      });
+    };
+    drawOverlay();
+    window.addEventListener("resize", drawOverlay);
+    return () => window.removeEventListener("resize", drawOverlay);
+  }, [minimized, theme, fftOn, cursorsOn, x1Norm, x2Norm, zoomDragNorm, mode]);
+
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      if (!canvasRef.current) return;
-      const rect = canvasRef.current.getBoundingClientRect();
-      const plotW = Math.max(1, rect.width - PLOT_PAD_L - PLOT_PAD_R);
-      const norm = Math.max(0, Math.min(1, (e.clientX - rect.left - PLOT_PAD_L) / plotW));
-
-      if (draggingCursorRef.current) {
-        if (draggingCursorRef.current === "x1") setX1Norm(norm);
-        else setX2Norm(norm);
-      } else if (zoomStartRef.current !== null) {
-        const nextDrag = { start: zoomStartRef.current, end: norm };
-        zoomDragRef.current = nextDrag;
-        setZoomDragNorm(nextDrag);
+      if (!draggingCursorRef.current && zoomStartRef.current === null && !panStartRef.current) {
+        return;
       }
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      if (rafMoveRef.current !== null) return;
+      rafMoveRef.current = window.requestAnimationFrame(() => {
+        rafMoveRef.current = null;
+        const canvas = overlayCanvasRef.current;
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        const plotW = Math.max(1, rect.width - PLOT_PAD_L - PLOT_PAD_R);
+        const norm = Math.max(0, Math.min(1, (clientX - rect.left - PLOT_PAD_L) / plotW));
+
+        if (draggingCursorRef.current) {
+          if (draggingCursorRef.current === "x1") setX1Norm(norm);
+          else setX2Norm(norm);
+        } else if (zoomStartRef.current !== null) {
+          const nextDrag = { start: zoomStartRef.current, end: norm };
+          zoomDragRef.current = nextDrag;
+          setZoomDragNorm(nextDrag);
+        } else if (panStartRef.current) {
+          const ps = panStartRef.current;
+          const dxPx = clientX - ps.clientX;
+          const span = ps.tEnd - ps.tStart;
+          if (span < tStop * 0.999) {
+            const dt = -(dxPx / plotW) * span;
+            let nextStart = ps.tStart + dt;
+            let nextEnd = ps.tEnd + dt;
+            if (nextStart < 0) {
+              nextEnd -= nextStart;
+              nextStart = 0;
+            }
+            if (nextEnd > tStop) {
+              nextStart -= nextEnd - tStop;
+              nextEnd = tStop;
+            }
+            setZoomRange({
+              tStart: Math.max(0, nextStart),
+              tEnd: Math.min(tStop, nextEnd),
+            });
+          }
+          // Vertical pan if screen has manual Y bounds
+          if (
+            ps.screenId &&
+            typeof ps.yMin === "number" &&
+            typeof ps.yMax === "number" &&
+            ps.yMax > ps.yMin
+          ) {
+            const dyPx = clientY - ps.clientY;
+            const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
+            const singleH = Math.max(20, plotAreaH / Math.max(1, screens.length) - 22);
+            const ySpan = ps.yMax - ps.yMin;
+            const dVal = (dyPx / singleH) * ySpan;
+            setScreens((prev) =>
+              setScreenYAxis(prev, ps.screenId!, ps.yMin! + dVal, ps.yMax! + dVal),
+            );
+          }
+        }
+      });
     };
 
     const onUp = () => {
+      if (rafMoveRef.current !== null) {
+        window.cancelAnimationFrame(rafMoveRef.current);
+        rafMoveRef.current = null;
+      }
       draggingCursorRef.current = null;
+      panStartRef.current = null;
       if (zoomStartRef.current !== null) {
         const cur = zoomDragRef.current;
         zoomStartRef.current = null;
@@ -237,16 +351,40 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     return () => {
+      if (rafMoveRef.current !== null) {
+        window.cancelAnimationFrame(rafMoveRef.current);
+      }
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [zoomRange, tStop, onStatus]);
+  }, [zoomRange, tStop, screens.length, onStatus]);
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (fftOn || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
+    if (fftOn || !overlayCanvasRef.current) return;
+    const rect = overlayCanvasRef.current.getBoundingClientRect();
     const plotW = Math.max(1, rect.width - PLOT_PAD_L - PLOT_PAD_R);
     const norm = Math.max(0, Math.min(1, (e.clientX - rect.left - PLOT_PAD_L) / plotW));
+
+    if (panMode || e.button === 1) {
+      e.preventDefault();
+      const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
+      const singleH = plotAreaH / Math.max(1, screens.length);
+      const sIdx = Math.min(
+        screens.length - 1,
+        Math.max(0, Math.floor((e.clientY - rect.top - PLOT_PAD_T) / singleH)),
+      );
+      const scr = screens[sIdx];
+      panStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        tStart: zoomRange?.tStart ?? 0,
+        tEnd: zoomRange?.tEnd ?? tStop,
+        screenId: scr?.id,
+        yMin: scr?.yMin ?? null,
+        yMax: scr?.yMax ?? null,
+      };
+      return;
+    }
 
     if (zoomMode || e.shiftKey) {
       zoomStartRef.current = norm;
@@ -266,6 +404,19 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     }
   };
 
+  const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!overlayCanvasRef.current) return;
+    const rect = overlayCanvasRef.current.getBoundingClientRect();
+    const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
+    const singleH = plotAreaH / Math.max(1, screens.length);
+    const sIdx = Math.min(
+      screens.length - 1,
+      Math.max(0, Math.floor((e.clientY - rect.top - PLOT_PAD_T) / singleH)),
+    );
+    setCurvesModalScreenId(screens[sIdx]?.id);
+    setCurvesModalOpen(true);
+  };
+
   const applyFftRange = (minRaw: string, maxRaw: string) => {
     const fMinHz = Math.max(0, parseEngValue(minRaw || "0", 0));
     const trimmedMax = maxRaw.trim();
@@ -278,10 +429,19 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   };
 
   const handleExportPng = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const baseCanvas = baseCanvasRef.current;
+    const overlayCanvas = overlayCanvasRef.current;
+    if (!baseCanvas) return;
+    const merged = document.createElement("canvas");
+    merged.width = baseCanvas.width;
+    merged.height = baseCanvas.height;
+    const ctx = merged.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(baseCanvas, 0, 0);
+      if (overlayCanvas) ctx.drawImage(overlayCanvas, 0, 0);
+    }
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), "image/png"),
+      merged.toBlob((b) => resolve(b), "image/png"),
     );
     if (!blob) {
       onStatus("Failed to encode SIMVIEW PNG image.");
@@ -320,15 +480,6 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
       onStatus("Exported SIMVIEW vector plot to openesim_simview.svg");
     }
   };
-
-  const displayedSignals = useMemo(
-    () => Array.from(new Set(screens.flatMap((s) => s.signals))),
-    [screens],
-  );
-  const displayedSignalsKey = useMemo(
-    () => JSON.stringify(displayedSignals),
-    [displayedSignals],
-  );
 
   // Fetch exact trapezoidal AVG / RMS / Ripple / Overshoot from Rust Core (esim-core)
   // with a 100ms debounce when dragging Cursor X1/X2 or zooming (Strict Boundary: zero UI math).
@@ -383,60 +534,64 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     );
   }
 
-  const measureRows = displayedSignals.map((name) => {
-    const globalIdx = Math.max(0, signals.indexOf(name));
-    const meta = getSignalStyle(name, globalIdx);
-    const ch = activeChunks[name];
-    const spec = fftMap[name];
-    const coreMetric = windowMetrics[name] ?? initialMetrics[name];
+  const measureRows = useMemo(
+    () =>
+      displayedSignals.map((name) => {
+        const globalIdx = Math.max(0, signals.indexOf(name));
+        const meta = getSignalStyle(name, globalIdx);
+        const ch = activeChunks[name];
+        const spec = fftMap[name];
+        const coreMetric = windowMetrics[name] ?? initialMetrics[name];
 
-    if (!ch || ch.pointCount === 0) {
-      return {
-        name,
-        color: meta.color,
-        x1: 0,
-        x2: 0,
-        dx: 0,
-        y1: 0,
-        y2: 0,
-        dy: 0,
-        avg: coreMetric?.avg ?? 0,
-        rms: coreMetric?.rms ?? 0,
-        ripple: coreMetric?.ripplePp ?? 0,
-        overshoot: coreMetric?.overshootPct ?? null,
-        thdPct: spec?.thdPct ?? coreMetric?.thdPct,
-      };
-    }
+        if (!ch || ch.pointCount === 0) {
+          return {
+            name,
+            color: meta.color,
+            x1: 0,
+            x2: 0,
+            dx: 0,
+            y1: 0,
+            y2: 0,
+            dy: 0,
+            avg: coreMetric?.avg ?? 0,
+            rms: coreMetric?.rms ?? 0,
+            ripple: coreMetric?.ripplePp ?? 0,
+            overshoot: coreMetric?.overshootPct ?? null,
+            thdPct: spec?.thdPct ?? coreMetric?.thdPct,
+          };
+        }
 
-    const N = ch.pointCount;
-    const isMinMax = ch.mode === "minmax" && ch.values.length >= N * 2;
-    const valAt = (idx: number) =>
-      isMinMax ? (ch.values[idx * 2] + ch.values[idx * 2 + 1]) * 0.5 : ch.values[idx];
+        const N = ch.pointCount;
+        const isMinMax = ch.mode === "minmax" && ch.values.length >= N * 2;
+        const valAt = (idx: number) =>
+          isMinMax ? (ch.values[idx * 2] + ch.values[idx * 2 + 1]) * 0.5 : ch.values[idx];
 
-    const i1 = Math.min(N - 1, Math.max(0, Math.round(x1Norm * (N - 1))));
-    const i2 = Math.min(N - 1, Math.max(0, Math.round(x2Norm * (N - 1))));
-    const x1 = ch.time[i1] * 1000;
-    const x2 = ch.time[i2] * 1000;
-    const dx = Math.abs(x2 - x1);
-    const y1 = valAt(i1);
-    const y2 = valAt(i2);
+        const i1 = Math.min(N - 1, Math.max(0, Math.round(x1Norm * (N - 1))));
+        const i2 = Math.min(N - 1, Math.max(0, Math.round(x2Norm * (N - 1))));
+        const x1 = ch.time[i1] * 1000;
+        const x2 = ch.time[i2] * 1000;
+        const dx = Math.abs(x2 - x1);
+        const y1 = valAt(i1);
+        const y2 = valAt(i2);
 
-    return {
-      name,
-      color: meta.color,
-      x1,
-      x2,
-      dx,
-      y1,
-      y2,
-      dy: y2 - y1,
-      avg: coreMetric?.avg ?? 0,
-      rms: coreMetric?.rms ?? 0,
-      ripple: coreMetric?.ripplePp ?? 0,
-      overshoot: coreMetric?.overshootPct ?? null,
-      thdPct: spec?.thdPct ?? coreMetric?.thdPct,
-    };
-  });
+        return {
+          name,
+          color: meta.color,
+          x1,
+          x2,
+          dx,
+          y1,
+          y2,
+          dy: y2 - y1,
+          avg: coreMetric?.avg ?? 0,
+          rms: coreMetric?.rms ?? 0,
+          ripple: coreMetric?.ripplePp ?? 0,
+          overshoot: coreMetric?.overshootPct ?? null,
+          thdPct: spec?.thdPct ?? coreMetric?.thdPct,
+        };
+      }),
+    [displayedSignals, signals, activeChunks, fftMap, windowMetrics, initialMetrics, x1Norm, x2Norm],
+  );
 
   const winClass =
     mode === "maximized" ? "open maximized" : mode === "split" ? "open split-mode" : "open";
@@ -522,11 +677,27 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
             type="button"
             className={`tb-btn ${zoomMode ? "active" : ""}`}
             data-tooltip="Zoom Box (Drag across plot or Shift+Drag)"
-            onClick={() => setZoomMode((v) => !v)}
+            onClick={() => {
+              setZoomMode((v) => !v);
+              setPanMode(false);
+            }}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
               <circle cx="7" cy="7" r="4.5" />
               <path d="M10.5 10.5L14 14M7 5v4M5 7h4" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`tb-btn ${panMode ? "active" : ""}`}
+            data-tooltip="Pan / Hand Tool (Drag to pan time / Y-axis)"
+            onClick={() => {
+              setPanMode((v) => !v);
+              setZoomMode(false);
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+              <path d="M5 8V4.5a1 1 0 0 1 2 0V7M7 7V3.5a1 1 0 0 1 2 0V7M9 7V4.5a1 1 0 0 1 2 0V8M11 8V6a1 1 0 0 1 2 0v3.5c0 2.5-1.5 4.5-4.2 4.5H7.5C5.5 14 4 12.6 3.2 10.5L2.3 8.4a1 1 0 0 1 1.7-.9L5 9" />
             </svg>
           </button>
           <button
@@ -546,11 +717,12 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           </button>
           <button
             type="button"
-            className={`tb-btn ${cursorsOn ? "active" : ""}`}
+            className={`tb-btn ${cursorsOn && !panMode && !zoomMode ? "active" : ""}`}
             data-tooltip="Cursor Measure (X1 / X2)"
             onClick={() => {
               setCursorsOn((v) => !v);
               setZoomMode(false);
+              setPanMode(false);
             }}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
@@ -686,11 +858,13 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
         )}
 
         <div id="sv-canvas-wrap" ref={wrapRef}>
+          <canvas id="sv-canvas" ref={baseCanvasRef} />
           <canvas
-            id="sv-canvas"
-            ref={canvasRef}
-            style={{ cursor: zoomMode ? "zoom-in" : "crosshair" }}
+            id="sv-overlay-canvas"
+            ref={overlayCanvasRef}
+            style={{ cursor: panMode ? "grab" : zoomMode ? "zoom-in" : "crosshair" }}
             onMouseDown={handleCanvasMouseDown}
+            onDoubleClick={handleCanvasDoubleClick}
           />
         </div>
 
@@ -722,7 +896,20 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
             </thead>
             <tbody>
               {measureRows.map((row) => (
-                <tr key={row.name}>
+                <tr
+                  key={row.name}
+                  title="Double-Click to remove this signal from screen"
+                  style={{ cursor: "pointer" }}
+                  onDoubleClick={() => {
+                    setScreens((prev) =>
+                      prev.map((scr) => ({
+                        ...scr,
+                        signals: scr.signals.filter((s) => s !== row.name),
+                      })),
+                    );
+                    onStatus(`Removed ${row.name} from SIMVIEW screen.`);
+                  }}
+                >
                   <td style={{ color: row.color }}>{row.name}</td>
                   <td>{row.x1.toFixed(3)}</td>
                   <td>{row.x2.toFixed(3)}</td>
@@ -746,6 +933,7 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
         <CurvesDialog
           screens={screens}
           allSignals={signals}
+          initialScreenId={curvesModalScreenId}
           onSetScreenSignals={(screenId, nextSigs) =>
             setScreens((prev) => setScreenSignals(prev, screenId, nextSigs))
           }
@@ -753,7 +941,10 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           onRemoveScreen={(screenId) =>
             setScreens((prev) => removeSimviewScreen(prev, screenId))
           }
-          onClose={() => setCurvesModalOpen(false)}
+          onClose={() => {
+            setCurvesModalOpen(false);
+            setCurvesModalScreenId(undefined);
+          }}
         />
       )}
 

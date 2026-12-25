@@ -9,6 +9,7 @@ export type ComponentType =
   | "IdealSwitch"
   | "DCSource"
   | "ACSource"
+  | "PulseVoltageSource"
   | "PWMGate"
   | "VoltageProbe"
   | "DiffVoltageProbe"
@@ -22,7 +23,15 @@ export type ComponentType =
   | "PI"
   | "Comparator"
   | "MCU"
-  | "SimControl";
+  | "SimControl"
+  | "PMSM"
+  | "InductionMotor"
+  | "BLDC"
+  | "Transformer"
+  | "PLL"
+  | "ClarkePark"
+  | "InvPark"
+  | "CustomBlock";
 
 export const CONTROL_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   "Constant",
@@ -33,6 +42,10 @@ export const CONTROL_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   "PI",
   "Comparator",
   "PWMGate",
+  "PLL",
+  "ClarkePark",
+  "InvPark",
+  "CustomBlock",
 ]);
 
 export type RotationDeg = 0 | 90 | 180 | 270;
@@ -50,6 +63,7 @@ export interface ElectricalComponent {
   type: ComponentType | string;
   nodes: string[];
   gate?: string;
+  part_id?: string;
   params: Record<string, ParamValue>;
 }
 
@@ -78,12 +92,28 @@ export interface ComponentLayout {
   flip_x?: boolean;
   display: string[];
   label_offset?: [number, number];
+  label_color?: string;
+  font_size?: number;
 }
 
 export interface WireLayout {
   id: string;
   node: string;
   points: [number, number][];
+  color?: string;
+}
+
+export interface LayoutAnnotation {
+  id: string;
+  kind: "rect" | "line" | "text";
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  text?: string;
+  color?: string;
+  fontSize?: number;
+  dashed?: boolean;
 }
 
 export interface LabelLayout {
@@ -99,10 +129,11 @@ export interface CircuitLayout {
   components: Record<string, ComponentLayout>;
   wires: WireLayout[];
   labels: LabelLayout[];
+  annotations?: LayoutAnnotation[];
 }
 
 export interface CircuitFile {
-  schema_version: "0.2";
+  schema_version: "1.0" | "0.2";
   simulation: SimulationConfig;
   electrical: ElectricalComponent[];
   controls: ControlBlockDef[];

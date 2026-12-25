@@ -1,0 +1,101 @@
+name: Release OpenESIM
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            label: windows-x64
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            label: macos-arm64
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            label: macos-x64
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }},wasm32-unknown-unknown
+
+      - name: Install Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/esim-desktop/src-tauri -> target
+
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@v0.4.0
+
+      - name: Build esim-wasm JS Glue
+        run: wasm-pack build crates/esim-wasm --target web --out-dir ../../apps/esim-ui/public/wasm --no-opt
+
+      - name: Install frontend & desktop dependencies
+        run: |
+          npm --prefix apps/esim-ui ci
+          npm --prefix apps/esim-desktop ci
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Build Tauri Desktop App (${{ matrix.label }})
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/esim-desktop
+          args: --target ${{ matrix.target }}
+          tagName: ${{ github.ref_name }}
+          releaseName: "OpenESIM ${{ github.ref_name }}"
+          releaseBody: |
+            ## OpenESIM ${{ github.ref_name }}
+
+            Cross-platform Power Electronics, Motor Drives & Control System Simulator.
+
+            ### Downloads
+            - **Windows (x64):** `OpenESIM_*_x64-setup.exe` (NSIS), `OpenESIM_*_x64_en-US.msi`, or `OpenESIM-*-windows-x64-portable.zip`
+            - **macOS (Apple Silicon / Intel):** `OpenESIM_*_aarch64.dmg` / `OpenESIM_*_x64.dmg`
+          releaseDraft: true
+          prerelease: false
+
+      - name: Package Windows Portable ZIP
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag) { $tag = "v1.0.0" }
+          $exe = "apps/esim-desktop/src-tauri/target/${{ matrix.target }}/release/esim-desktop.exe"
+          $outZip = "OpenESIM-$tag-windows-x64-portable.zip"
+          Compress-Archive -Path $exe -DestinationPath $outZip -Force
+          echo "PORTABLE_ZIP=$outZip" >> $env:GITHUB_ENV
+
+      - name: Upload Windows Portable ZIP to Release
+        if: matrix.platform == 'windows-latest' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.PORTABLE_ZIP }}
+          draft: true

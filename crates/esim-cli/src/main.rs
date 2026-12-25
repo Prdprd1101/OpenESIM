@@ -1,25 +1,33 @@
 use esim_core::io::{save_esim_res, write_csv_file, ResultMetadata};
+use esim_core::library::{load_library_part, search_library_parts};
 use esim_core::linter::{lint_circuit_result_with_base_dir, LintDiagnostic};
 use esim_core::metrics::{compute_fft, compute_metrics_window, SignalMetrics};
 use esim_core::schema::{parse_engineering_value, CircuitFile, ControlBlockDef};
 use esim_core::solver::mna::SolverError;
 use esim_core::solver::{run_simulation_with_options, RunOptions};
-use serde_json::json;
+use esim_core::thermal::analyze_thermal;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Instant;
 
 fn print_usage() {
     eprintln!(
-        "OpenESIM CLI v0.9.0\n\
+        "OpenESIM CLI v0.9.0 (Phase 4)\n\
          Usage:\n\
            esim-cli lint <file.esim.json> [--json]\n\
            esim-cli run <file.esim.json> [--json] [--csv <out.csv>] [--res <out.esim.res>] [--t-start <sec>] [--t-end <sec>]\n\
+           esim-cli sweep <file.esim.json> --sweep-json <spec.json> [--threads <N>] [--t-start <sec>] [--t-end <sec>] [--json]\n\
            esim-cli set-param <file.esim.json> <comp_id> <param> <value> [-o <out.esim.json>]\n\
            esim-cli add-control <file.esim.json> <control_json> [-o <out.esim.json>]\n\
-           esim-cli fft <file.esim.json> <signal> [--json] [--t-start <sec>] [--t-end <sec>]"
+           esim-cli fft <file.esim.json> <signal> [--json] [--t-start <sec>] [--t-end <sec>]\n\
+           esim-cli library-list [--dir <library>] [--query <q>] [--category <cat>] [--json]\n\
+           esim-cli library-load <part_id> [--dir <library>] [--json]"
     );
 }
 
@@ -266,6 +274,16 @@ fn cmd_run(args: &[String]) {
     }
 
     let all_signals: Vec<String> = sim.signals.keys().cloned().collect();
+    let lib_dir = default_library_dir();
+    let thermal_summary = analyze_thermal(
+        &circuit,
+        &sim,
+        if lib_dir.is_dir() {
+            Some(lib_dir.as_path())
+        } else {
+            None
+        },
+    );
 
     if as_json {
         let payload = json!({
@@ -274,6 +292,7 @@ fn cmd_run(args: &[String]) {
             "signals": all_signals,
             "probes": probe_labels,
             "metrics": metrics_map,
+            "thermal": thermal_summary,
             "serialLogs": sim.serial_logs,
             "elapsedMs": sim.elapsed_ms,
             "pointCount": sim.time.len(),
@@ -544,6 +563,391 @@ fn cmd_fft(args: &[String]) {
     }
 }
 
+type SweepSpec = (Vec<BTreeMap<String, f64>>, Option<f64>, Option<f64>);
+
+fn parse_sweep_spec(raw: &Value) -> Result<SweepSpec, String> {
+    let mut t_start = None;
+    let mut t_end = None;
+
+    let parse_case_map = |v: &Value| -> Result<BTreeMap<String, f64>, String> {
+        let map_val = v.get("params").unwrap_or(v);
+        let obj = map_val
+            .as_object()
+            .ok_or_else(|| "Sweep case must be a JSON object mapping 'CompId.param' -> value".to_string())?;
+        let mut out = BTreeMap::new();
+        for (k, val) in obj {
+            let num = match val {
+                Value::Number(n) => n
+                    .as_f64()
+                    .ok_or_else(|| format!("Invalid numeric value for '{}'", k))?,
+                Value::String(s) => parse_engineering_value(s)?,
+                _ => return Err(format!("Parameter '{}' must be a number or engineering string", k)),
+            };
+            out.insert(k.clone(), num);
+        }
+        Ok(out)
+    };
+
+    if let Some(arr) = raw.as_array() {
+        let mut cases = Vec::with_capacity(arr.len());
+        for item in arr {
+            cases.push(parse_case_map(item)?);
+        }
+        return Ok((cases, t_start, t_end));
+    }
+
+    if let Some(obj) = raw.as_object() {
+        if let Some(ts) = obj.get("tStart").or_else(|| obj.get("t_start")).and_then(|v| v.as_f64()) {
+            t_start = Some(ts);
+        }
+        if let Some(te) = obj.get("tEnd").or_else(|| obj.get("t_end")).and_then(|v| v.as_f64()) {
+            t_end = Some(te);
+        }
+        if let Some(arr) = obj.get("cases").and_then(|v| v.as_array()) {
+            let mut cases = Vec::with_capacity(arr.len());
+            for item in arr {
+                cases.push(parse_case_map(item)?);
+            }
+            return Ok((cases, t_start, t_end));
+        }
+        if let Some(grid) = obj.get("params").and_then(|v| v.as_object()) {
+            let mut cases: Vec<BTreeMap<String, f64>> = vec![BTreeMap::new()];
+            for (k, vals) in grid {
+                let arr = vals
+                    .as_array()
+                    .ok_or_else(|| format!("Grid entry '{}' must be an array", k))?;
+                if arr.is_empty() {
+                    continue;
+                }
+                let mut next = Vec::with_capacity(cases.len() * arr.len());
+                for base in &cases {
+                    for v in arr {
+                        let num = match v {
+                            Value::Number(n) => n
+                                .as_f64()
+                                .ok_or_else(|| format!("Invalid number in '{}'", k))?,
+                            Value::String(s) => parse_engineering_value(s)?,
+                            _ => return Err(format!("Grid value in '{}' must be numeric", k)),
+                        };
+                        let mut c = base.clone();
+                        c.insert(k.clone(), num);
+                        next.push(c);
+                    }
+                }
+                cases = next;
+            }
+            return Ok((cases, t_start, t_end));
+        }
+    }
+
+    Err("Sweep JSON must be an array of cases, { \"cases\": [...] }, or { \"params\": { ...: [...] } }".to_string())
+}
+
+fn apply_sweep_param(circuit: &mut CircuitFile, key: &str, value: f64) -> Result<(), String> {
+    if key == "simulation.dt_max" || key == "dt_max" {
+        circuit.simulation.dt_max = value;
+        return Ok(());
+    }
+    if key == "simulation.t_stop" || key == "t_stop" {
+        circuit.simulation.t_stop = value;
+        return Ok(());
+    }
+    let (comp_id, param) = key
+        .split_once('.')
+        .ok_or_else(|| format!("Invalid sweep key '{}' (expected 'CompId.param')", key))?;
+    circuit.set_component_param(comp_id, param, value)
+}
+
+fn cmd_sweep(args: &[String]) {
+    if args.is_empty() {
+        print_usage();
+        process::exit(1);
+    }
+    let path = &args[0];
+    let mut sweep_json_path: Option<String> = None;
+    let mut threads: usize = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let mut as_json = false;
+    let mut t_start_cli: Option<f64> = None;
+    let mut t_end_cli: Option<f64> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--sweep-json" => {
+                i += 1;
+                if i < args.len() {
+                    sweep_json_path = Some(args[i].clone());
+                } else {
+                    eprintln!("Missing path after --sweep-json");
+                    process::exit(1);
+                }
+            }
+            "--threads" => {
+                i += 1;
+                if i < args.len() {
+                    threads = args[i].parse::<usize>().unwrap_or(threads).max(1);
+                }
+            }
+            "--t-start" => {
+                i += 1;
+                if i < args.len() {
+                    t_start_cli = args[i].parse::<f64>().ok();
+                }
+            }
+            "--t-end" => {
+                i += 1;
+                if i < args.len() {
+                    t_end_cli = args[i].parse::<f64>().ok();
+                }
+            }
+            "--json" => as_json = true,
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let spec_path = sweep_json_path.unwrap_or_else(|| {
+        eprintln!("Missing required --sweep-json <spec.json>");
+        process::exit(1);
+    });
+    let base_circuit = load_circuit(path);
+    let base_dir = Path::new(path).parent().map(|p| p.to_path_buf());
+    let raw_spec = fs::read_to_string(&spec_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read sweep spec '{}': {}", spec_path, e);
+        process::exit(1);
+    });
+    let spec_val: Value = serde_json::from_str(&raw_spec).unwrap_or_else(|e| {
+        eprintln!("Invalid sweep JSON '{}': {}", spec_path, e);
+        process::exit(1);
+    });
+    let (cases, spec_t_start, spec_t_end) = parse_sweep_spec(&spec_val).unwrap_or_else(|e| {
+        eprintln!("{}", e);
+        process::exit(1);
+    });
+    let t_start = t_start_cli.or(spec_t_start);
+    let t_end = t_end_cli.or(spec_t_end);
+
+    let total_start = Instant::now();
+    let case_count = cases.len();
+    let worker_count = threads.min(case_count.max(1));
+    let next_idx = AtomicUsize::new(0);
+    let results_slots: Vec<std::sync::Mutex<Option<Value>>> =
+        (0..case_count).map(|_| std::sync::Mutex::new(None)).collect();
+
+    thread::scope(|s| {
+        for _ in 0..worker_count {
+            let cases_ref = &cases;
+            let base_ref = &base_circuit;
+            let base_dir_ref = &base_dir;
+            let next_ref = &next_idx;
+            let slots_ref = &results_slots;
+            s.spawn(move || loop {
+                let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                if idx >= cases_ref.len() {
+                    break;
+                }
+                let params = &cases_ref[idx];
+                let mut circuit = base_ref.clone();
+                let mut apply_err = None;
+                for (k, &v) in params {
+                    if let Err(e) = apply_sweep_param(&mut circuit, k, v) {
+                        apply_err = Some(e);
+                        break;
+                    }
+                }
+                let entry = if let Some(err) = apply_err {
+                    json!({
+                        "index": idx,
+                        "params": params,
+                        "ok": false,
+                        "error": err,
+                        "elapsedMs": 0,
+                        "pointCount": 0,
+                        "metrics": {}
+                    })
+                } else {
+                    let run_opts = RunOptions {
+                        base_dir: base_dir_ref.clone(),
+                        ..Default::default()
+                    };
+                    match run_simulation_with_options(&circuit, &run_opts) {
+                        Ok(sim) => {
+                            let resolved_probes: Vec<(String, String)> = {
+                                let pairs: Vec<(String, String)> = circuit
+                                    .resolved_probe_signals()
+                                    .into_iter()
+                                    .filter(|(_, core_key)| sim.signals.contains_key(core_key))
+                                    .collect();
+                                if pairs.is_empty() {
+                                    sim.signals.keys().map(|k| (k.clone(), k.clone())).collect()
+                                } else {
+                                    pairs
+                                }
+                            };
+                            let mut metrics_map: BTreeMap<String, SignalMetrics> = BTreeMap::new();
+                            for (label, core_key) in &resolved_probes {
+                                if let Some(vals) = sim.signals.get(core_key) {
+                                    metrics_map.insert(
+                                        label.clone(),
+                                        compute_metrics_window(&sim.time, vals, t_start, t_end),
+                                    );
+                                }
+                            }
+                            json!({
+                                "index": idx,
+                                "params": params,
+                                "ok": true,
+                                "elapsedMs": sim.elapsed_ms,
+                                "pointCount": sim.time.len(),
+                                "metrics": metrics_map
+                            })
+                        }
+                        Err(e) => json!({
+                            "index": idx,
+                            "params": params,
+                            "ok": false,
+                            "error": e.to_string(),
+                            "elapsedMs": 0,
+                            "pointCount": 0,
+                            "metrics": {}
+                        }),
+                    }
+                };
+                *slots_ref[idx].lock().unwrap() = Some(entry);
+            });
+        }
+    });
+
+    let results: Vec<Value> = results_slots
+        .into_iter()
+        .filter_map(|m| m.into_inner().ok().flatten())
+        .collect();
+    let elapsed_ms = total_start.elapsed().as_millis();
+
+    if as_json {
+        let payload = json!({
+            "ok": true,
+            "caseCount": case_count,
+            "threads": worker_count,
+            "elapsedMs": elapsed_ms,
+            "results": results
+        });
+        println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+    } else {
+        println!(
+            "Sweep completed: {} case(s) on {} thread(s) in {} ms",
+            case_count, worker_count, elapsed_ms
+        );
+        for item in &results {
+            let idx = item["index"].as_u64().unwrap_or(0);
+            let ok = item["ok"].as_bool().unwrap_or(false);
+            let ms = item["elapsedMs"].as_u64().unwrap_or(0);
+            println!("  [{}] ok={} ({} ms) params={}", idx, ok, ms, item["params"]);
+        }
+    }
+}
+
+fn default_library_dir() -> PathBuf {
+    let local = PathBuf::from("library");
+    if local.is_dir() {
+        return local;
+    }
+    if let Ok(exe) = env::current_exe() {
+        let mut dir = exe.parent();
+        for _ in 0..4 {
+            if let Some(d) = dir {
+                let cand = d.join("library");
+                if cand.is_dir() {
+                    return cand;
+                }
+                dir = d.parent();
+            } else {
+                break;
+            }
+        }
+    }
+    local
+}
+
+fn cmd_library_list(args: &[String]) {
+    let mut lib_dir = default_library_dir();
+    let mut query: Option<String> = None;
+    let mut category: Option<String> = None;
+    let mut as_json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dir" => {
+                i += 1;
+                if i < args.len() {
+                    lib_dir = PathBuf::from(&args[i]);
+                }
+            }
+            "--query" => {
+                i += 1;
+                if i < args.len() {
+                    query = Some(args[i].clone());
+                }
+            }
+            "--category" => {
+                i += 1;
+                if i < args.len() {
+                    category = Some(args[i].clone());
+                }
+            }
+            "--json" => as_json = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    match search_library_parts(&lib_dir, query.as_deref(), category.as_deref()) {
+        Ok(parts) => {
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&parts).unwrap());
+            } else {
+                for p in &parts {
+                    println!(
+                        "{:<18} {:<11} {:<12} {}",
+                        p.part_id, p.category, p.manufacturer, p.description
+                    );
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_library_load(args: &[String]) {
+    if args.is_empty() {
+        print_usage();
+        process::exit(1);
+    }
+    let part_id = &args[0];
+    let mut lib_dir = default_library_dir();
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--dir" {
+            i += 1;
+            if i < args.len() {
+                lib_dir = PathBuf::from(&args[i]);
+            }
+        }
+        i += 1;
+    }
+    match load_library_part(&lib_dir, part_id) {
+        Ok(part) => println!("{}", serde_json::to_string_pretty(&part).unwrap()),
+        Err(e) => {
+            eprintln!("{}", e);
+            process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -554,9 +958,12 @@ fn main() {
     match args[1].as_str() {
         "lint" => cmd_lint(&args[2..]),
         "run" => cmd_run(&args[2..]),
+        "sweep" => cmd_sweep(&args[2..]),
         "set-param" => cmd_set_param(&args[2..]),
         "add-control" => cmd_add_control(&args[2..]),
         "fft" => cmd_fft(&args[2..]),
+        "library-list" => cmd_library_list(&args[2..]),
+        "library-load" => cmd_library_load(&args[2..]),
         "-h" | "--help" | "help" => print_usage(),
         other => {
             eprintln!("Unknown subcommand: '{}'", other);

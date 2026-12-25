@@ -1,0 +1,24 @@
+{
+  "part_id": "FF450R12ME4",
+  "category": "IGBT",
+  "manufacturer": "Infineon",
+  "description": "1200V 450A EconoDUAL 3 Half-Bridge IGBT Module",
+  "component_type": "IGBT",
+  "params": {
+    "r_on": 0.004,
+    "r_off": 1e7,
+    "v_ce_max": 1200,
+    "i_c_max": 450,
+    "v_ce_sat": 1.75
+  },
+  "thermal": {
+    "e_on_mj": 25.0,
+    "e_off_mj": 41.0,
+    "v_ref": 600.0,
+    "i_ref": 450.0,
+    "r_th_jc": 0.062,
+    "r_th_ca": 0.15,
+    "t_amb": 25.0,
+    "t_j_max": 175.0
+  }
+}

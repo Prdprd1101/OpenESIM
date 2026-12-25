@@ -1,12 +1,15 @@
+import { BUILT_IN_LIBRARY_PARTS } from "../library/default_parts";
 import { parseEngValue, type CircuitFile } from "../types/schema";
 import type {
   EngineCapabilities,
   EngineClient,
   FftSpectrum,
+  LibraryPart,
   LintDiagnostic,
   OpenedResultInfo,
   SerialLogEntry,
   SignalMetrics,
+  ThermalSummary,
   WaveformBinaryChunk,
   WaveformQuery,
 } from "./engine_client";
@@ -15,11 +18,13 @@ interface PreviewRunData {
   time: Float64Array;
   signals: Record<string, Float32Array>;
   serialLogs: SerialLogEntry[];
+  thermalSummary: ThermalSummary | null;
 }
 
 const POWER_TWO_TERMINAL_TYPES = new Set([
   "DCSource",
   "ACSource",
+  "PulseVoltageSource",
   "Resistor",
   "Inductor",
   "Capacitor",
@@ -106,18 +111,40 @@ export class PreviewEngineAdapter implements EngineClient {
       return cur;
     };
 
-    // 3. Floating node check on power terminals
+    // 3. Floating node check on power terminals (include switch gate pin when connected electrically — #8 ก)
     const netTerminals = new Map<string, string[]>();
     for (const comp of circuit.electrical) {
       if (!POWER_TWO_TERMINAL_TYPES.has(comp.type)) continue;
-      const powerPins = comp.nodes.slice(0, 2);
-      for (const rawNet of powerPins) {
+      const isSwitch = comp.type === "MOSFET" || comp.type === "IGBT" || comp.type === "IdealSwitch";
+      const powerPins = isSwitch && comp.nodes[2] ? comp.nodes.slice(0, 3) : comp.nodes.slice(0, 2);
+      for (let pIdx = 0; pIdx < powerPins.length; pIdx++) {
+        const rawNet = powerPins[pIdx];
         if (!rawNet) continue;
         const net = resolveNode(rawNet);
         if (net.toLowerCase() === "gnd") continue;
+        // For switch gate pin (index 2), only count as electrical connection if another power element shares it
+        if (isSwitch && pIdx === 2) {
+          const list = netTerminals.get(net) ?? [];
+          if (list.length > 0) {
+            list.push(comp.id);
+            netTerminals.set(net, list);
+          }
+          continue;
+        }
         const list = netTerminals.get(net) ?? [];
         list.push(comp.id);
         netTerminals.set(net, list);
+      }
+    }
+    // Second pass: allow switch gate pins (index 2) to satisfy floating check for gate resistors/sources
+    for (const comp of circuit.electrical) {
+      if (comp.type !== "MOSFET" && comp.type !== "IGBT" && comp.type !== "IdealSwitch") continue;
+      const rawGate = comp.nodes[2];
+      if (!rawGate) continue;
+      const net = resolveNode(rawGate);
+      const list = netTerminals.get(net);
+      if (list && !list.includes(comp.id)) {
+        list.push(comp.id);
       }
     }
     for (const [net, compIds] of netTerminals.entries()) {
@@ -189,6 +216,11 @@ export class PreviewEngineAdapter implements EngineClient {
       } else if (comp.type === "ACSource") {
         checkNumericParam(comp.id, "Vpk", comp.params.Vpk ?? comp.params.v_pk);
         checkPositiveParam(comp.id, "Freq", comp.params.Freq ?? comp.params.freq);
+      } else if (comp.type === "PulseVoltageSource") {
+        checkNumericParam(comp.id, "v_low", comp.params.v_low);
+        checkNumericParam(comp.id, "v_high", comp.params.v_high);
+        checkPositiveParam(comp.id, "freq", comp.params.freq ?? comp.params.Freq);
+        checkNumericParam(comp.id, "duty", comp.params.duty ?? comp.params.Duty);
       } else if (comp.type === "SineSource") {
         checkNumericParam(comp.id, "amp", comp.params.amp ?? comp.params.v_amp);
         checkPositiveParam(comp.id, "freq", comp.params.freq ?? comp.params.Freq);
@@ -209,6 +241,92 @@ export class PreviewEngineAdapter implements EngineClient {
             message: `${comp.id}: Switch has no gate driver connected and no embedded duty > 0.`,
             targetType: "component",
             targetId: comp.id,
+          });
+        }
+      }
+    }
+
+    // 4b. Duplicate Probe Name check (Phase 4.1)
+    const seenProbeNames = new Map<string, string>();
+    for (const comp of circuit.electrical) {
+      if (
+        comp.type === "VoltageProbe" ||
+        comp.type === "CurrentProbe" ||
+        comp.type === "DiffVoltageProbe"
+      ) {
+        const pName = String(comp.params.Name ?? "").trim();
+        if (!pName) continue;
+        const prevId = seenProbeNames.get(pName);
+        if (prevId) {
+          diagnostics.push({
+            code: "DUPLICATE_PROBE_NAME",
+            severity: "error",
+            message: `Duplicate probe name "${pName}" on ${comp.id} (already used by ${prevId}).`,
+            targetType: "component",
+            targetId: comp.id,
+          });
+        } else {
+          seenProbeNames.set(pName, comp.id);
+        }
+      }
+    }
+
+    // 4c. Floating Voltage / DiffVoltage Probe check (Phase 4.2)
+    const validProbeNets = new Set<string>(["gnd", "0"]);
+    for (const net of netTerminals.keys()) {
+      validProbeNets.add(net);
+    }
+    const NON_POWER_NON_CONTROL = new Set([
+      "VoltageProbe",
+      "DiffVoltageProbe",
+      "CurrentProbe",
+      "Ground",
+      "NetLabel",
+      "SimControl",
+      "Text",
+    ]);
+    for (const comp of circuit.electrical) {
+      if (NON_POWER_NON_CONTROL.has(comp.type)) continue;
+      for (const rawNode of comp.nodes) {
+        if (!rawNode) continue;
+        validProbeNets.add(resolveNode(rawNode));
+      }
+    }
+    for (const ctrl of circuit.controls ?? []) {
+      if (ctrl.out) {
+        validProbeNets.add(resolveNode(ctrl.out));
+      }
+    }
+    for (const comp of circuit.electrical) {
+      if (comp.type === "DiffVoltageProbe") {
+        const pinLabels = ["+", "-"] as const;
+        for (let pIdx = 0; pIdx < 2; pIdx++) {
+          const rawNode = comp.nodes[pIdx]?.trim() ?? "";
+          const resolved = rawNode ? resolveNode(rawNode) : "";
+          const lower = resolved.toLowerCase();
+          if (!resolved || (!validProbeNets.has(resolved) && lower !== "gnd" && lower !== "0")) {
+            diagnostics.push({
+              code: "FLOATING_PROBE",
+              severity: "error",
+              message: `Floating probe ${comp.id} (pin "${pinLabels[pIdx]}"${resolved ? ` on "${resolved}"` : ""}) is not connected to any electrical or control node.`,
+              targetType: "component",
+              targetId: comp.id,
+              node: resolved || undefined,
+            });
+          }
+        }
+      } else if (comp.type === "VoltageProbe") {
+        const rawNode = comp.nodes[0]?.trim() ?? "";
+        const resolved = rawNode ? resolveNode(rawNode) : "";
+        const lower = resolved.toLowerCase();
+        if (!resolved || (!validProbeNets.has(resolved) && lower !== "gnd" && lower !== "0")) {
+          diagnostics.push({
+            code: "FLOATING_PROBE",
+            severity: "error",
+            message: `Floating probe ${comp.id}${resolved ? ` on "${resolved}"` : ""} is not connected to any electrical or control node.`,
+            targetType: "component",
+            targetId: comp.id,
+            node: resolved || undefined,
           });
         }
       }
@@ -318,19 +436,49 @@ export class PreviewEngineAdapter implements EngineClient {
       findParam("SimControl", ["T_total"], circuit.simulation.t_stop || 0.01),
     );
 
-    // Phase 1.1: Default switch duty = 0.0 unless a PWMGate is actually connected via comp.gate
+    // Phase 1.1 / 4.2: Default switch duty = 0.0 unless a PWMGate is actually connected via comp.gate
     const mainSwitch = circuit.electrical.find(
       (c) => c.type === "MOSFET" || c.type === "IGBT" || c.type === "IdealSwitch",
     );
     const linkedPwm = mainSwitch?.gate
-      ? circuit.electrical.find((c) => c.type === "PWMGate" && c.id === mainSwitch.gate)
+      ? circuit.electrical.find(
+          (c) =>
+            c.type === "PWMGate" &&
+            (c.id === mainSwitch.gate || c.nodes[1] === mainSwitch.gate),
+        )
       : undefined;
+
+    const linkedPulse = circuit.electrical.find((c) => c.type === "PulseVoltageSource");
 
     let fsw = 20_000;
     let duty = 0.0;
     if (linkedPwm) {
       fsw = Math.max(100, parseEngValue(linkedPwm.params.Freq ?? linkedPwm.params.freq, 20_000));
-      duty = Math.max(0, Math.min(1, parseEngValue(linkedPwm.params.Duty ?? linkedPwm.params.duty, 0.5)));
+      const explicitDuty = linkedPwm.params.Duty ?? linkedPwm.params.duty;
+      if (explicitDuty !== undefined) {
+        duty = Math.max(0, Math.min(1, parseEngValue(explicitDuty, 0.5)));
+      } else {
+        const pwmInNet = linkedPwm.nodes[0];
+        const constDriver = pwmInNet
+          ? circuit.electrical.find(
+              (c) => c.type === "Constant" && c.nodes[0] === pwmInNet,
+            )
+          : undefined;
+        const ctrlConst = !constDriver && pwmInNet
+          ? (circuit.controls ?? []).find(
+              (c) => c.type === "Constant" && c.out === pwmInNet,
+            )
+          : undefined;
+        const rawConstVal = constDriver?.params.value ?? ctrlConst?.params.value;
+        const cMin = parseEngValue(linkedPwm.params.carrier_min, 0);
+        const cMax = parseEngValue(linkedPwm.params.carrier_max, 1);
+        const span = Math.max(1e-9, cMax - cMin);
+        const refVal = rawConstVal !== undefined ? parseEngValue(rawConstVal, 0.5) : 0.5;
+        duty = Math.max(0, Math.min(1, (refVal - cMin) / span));
+      }
+    } else if (linkedPulse) {
+      fsw = Math.max(100, parseEngValue(linkedPulse.params.freq ?? linkedPulse.params.Freq, 20_000));
+      duty = Math.max(0, Math.min(1, parseEngValue(linkedPulse.params.duty ?? linkedPulse.params.Duty, 0.5)));
     } else if (
       mainSwitch &&
       (mainSwitch.gate || mainSwitch.params.duty !== undefined || mainSwitch.params.Duty !== undefined)
@@ -398,6 +546,27 @@ export class PreviewEngineAdapter implements EngineClient {
       return vout;
     };
 
+    // Synthesize balanced 3-phase motor preview traces when PMSM / IM / BLDC is present
+    const hasMotor = circuit.electrical.some(
+      (c) => c.type === "PMSM" || c.type === "InductionMotor" || c.type === "BLDC",
+    );
+    const motorPhaseA = new Float32Array(N);
+    const motorPhaseB = new Float32Array(N);
+    const motorPhaseC = new Float32Array(N);
+    const motorRpm = new Float32Array(N);
+    if (hasMotor) {
+      const fElec = 50;
+      for (let i = 0; i < N; i++) {
+        const t = time[i];
+        const ramp = Math.min(1, t / Math.max(1e-4, tTotal * 0.25));
+        const w = 2 * Math.PI * fElec * t;
+        motorPhaseA[i] = 8 * ramp * Math.sin(w);
+        motorPhaseB[i] = 8 * ramp * Math.sin(w - (2 * Math.PI) / 3);
+        motorPhaseC[i] = 8 * ramp * Math.sin(w + (2 * Math.PI) / 3);
+        motorRpm[i] = 1500 * ramp;
+      }
+    }
+
     // Filter signals strictly by placed probes (including DiffVoltageProbe: V(pos) - V(neg))
     const probeSignals: Record<string, Float32Array> = {};
     for (const comp of circuit.electrical) {
@@ -431,10 +600,24 @@ export class PreviewEngineAdapter implements EngineClient {
         continue;
       }
       const lower = p.toLowerCase();
-      if (lower.includes("gate") || lower.includes("pwm")) {
+      if (hasMotor && lower.endsWith(".ia")) {
+        probeSignals[p] = motorPhaseA;
+      } else if (hasMotor && lower.endsWith(".ib")) {
+        probeSignals[p] = motorPhaseB;
+      } else if (hasMotor && lower.endsWith(".ic")) {
+        probeSignals[p] = motorPhaseC;
+      } else if (hasMotor && lower.endsWith(".rpm")) {
+        probeSignals[p] = motorRpm;
+      } else if (lower.includes("gate") || lower.includes("pwm")) {
         probeSignals[p] = vgate;
       } else if (lower.startsWith("i(") || lower.endsWith(".i")) {
         probeSignals[p] = iL;
+      } else if (hasMotor && (lower === "v(va)" || lower === "va")) {
+        probeSignals[p] = motorPhaseA;
+      } else if (hasMotor && (lower === "v(vb)" || lower === "vb")) {
+        probeSignals[p] = motorPhaseB;
+      } else if (hasMotor && (lower === "v(vc)" || lower === "vc")) {
+        probeSignals[p] = motorPhaseC;
       } else {
         probeSignals[p] = vout;
       }
@@ -467,11 +650,76 @@ export class PreviewEngineAdapter implements EngineClient {
       },
     ];
 
+    // Phase 5: Estimate Thermal & Switching Loss Summary for Fallback Preview
+    const devices: ThermalSummary["devices"] = [];
+    let totalLossW = 0;
+    const iRmsEst = Math.max(0, Iss);
+    for (const comp of circuit.electrical) {
+      if (comp.type === "MOSFET" || comp.type === "IGBT" || comp.type === "IdealSwitch") {
+        const rOn = Math.max(1e-4, parseEngValue(comp.params.Ron ?? comp.params.r_on, 0.04));
+        const pCondW = iRmsEst * iRmsEst * rOn * Math.max(0.05, duty);
+        const eTotalJ = 0.2e-3 * (Vin / 50) * (Math.max(0.1, iRmsEst) / 10);
+        const pSwW = duty > 0 ? fsw * eTotalJ : 0;
+        const pTotalW = pCondW + pSwW;
+        const tAmbientC = 25;
+        const rThTotal = 12.0;
+        const tJunctionC = tAmbientC + pTotalW * rThTotal;
+        const tJMaxC = 175;
+        totalLossW += pTotalW;
+        devices.push({
+          id: comp.id,
+          compType: comp.type,
+          partId: comp.part_id,
+          pCondW,
+          pSwW,
+          pTotalW,
+          tAmbientC,
+          tJunctionC,
+          tJMaxC,
+          overTemp: tJunctionC > tJMaxC,
+        });
+      } else if (comp.type === "IdealDiode") {
+        const vf = Math.max(0, parseEngValue(comp.params.Vf ?? comp.params.v_f, 0.7));
+        const rOn = Math.max(1e-4, parseEngValue(comp.params.Ron ?? comp.params.r_on, 0.01));
+        const offDuty = Math.max(0.05, 1 - duty);
+        const pCondW = vf * iRmsEst * offDuty + iRmsEst * iRmsEst * rOn * offDuty;
+        const pSwW = duty > 0 ? fsw * 0.02e-3 * (Vin / 50) * (Math.max(0.1, iRmsEst) / 10) : 0;
+        const pTotalW = pCondW + pSwW;
+        const tAmbientC = 25;
+        const tJunctionC = tAmbientC + pTotalW * 15.0;
+        const tJMaxC = 150;
+        totalLossW += pTotalW;
+        devices.push({
+          id: comp.id,
+          compType: comp.type,
+          partId: comp.part_id,
+          pCondW,
+          pSwW,
+          pTotalW,
+          tAmbientC,
+          tJunctionC,
+          tJMaxC,
+          overTemp: tJunctionC > tJMaxC,
+        });
+      }
+    }
+    const pOutW = duty > 0 ? (Vss * Vss) / R : 0;
+    const pInW = pOutW + totalLossW;
+    const efficiencyPct = pInW > 1e-6 ? Math.max(0, Math.min(100, (pOutW / pInW) * 100)) : 0;
+    const thermalSummary: ThermalSummary = {
+      totalLossW,
+      pInW,
+      pOutW,
+      efficiencyPct,
+      devices,
+    };
+
     const signalNames = Object.keys(probeSignals);
     this.runs.set(runId, {
       time,
       signals: probeSignals,
       serialLogs,
+      thermalSummary,
     });
 
     return { runId, signals: signalNames, warnings: [] };
@@ -479,6 +727,10 @@ export class PreviewEngineAdapter implements EngineClient {
 
   async getSerialLogs(runId: string): Promise<SerialLogEntry[]> {
     return this.runs.get(runId)?.serialLogs ?? [];
+  }
+
+  async getThermalSummary(runId: string): Promise<ThermalSummary | null> {
+    return this.runs.get(runId)?.thermalSummary ?? null;
   }
 
   async createFirmwareFile(relPath: string, _board: string, _baseDir?: string): Promise<string> {
@@ -767,12 +1019,16 @@ export class PreviewEngineAdapter implements EngineClient {
     for (const [k, arr] of Object.entries(parsed.signals)) {
       signals[k] = Float32Array.from(arr);
     }
-    this.runs.set(runId, { time, signals, serialLogs: [] });
+    this.runs.set(runId, { time, signals, serialLogs: [], thermalSummary: null });
     return {
       runId,
       fileName: input.fileName,
       signals: Object.keys(signals),
       tStop: time.length > 0 ? time[time.length - 1] : 0.01,
     };
+  }
+
+  async listLibraryParts(): Promise<LibraryPart[]> {
+    return BUILT_IN_LIBRARY_PARTS;
   }
 }

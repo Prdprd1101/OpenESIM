@@ -67,6 +67,14 @@ impl Component for Capacitor {
         mna.stamp_current_source(self.n_b, self.n_a, i_eq);
     }
 
+    fn stamp_ic(&self, mna: &mut MnaSystem, _dt: f64, _time: f64) {
+        // High-conductance Norton equivalent enforces `v = v_init` accurately at t=0
+        // without causing a VOLTAGE_LOOP singularity if paralleled with an ideal DCSource.
+        let g_ic = 1e4;
+        mna.stamp_conductance(self.n_a, self.n_b, g_ic);
+        mna.stamp_current_source(self.n_b, self.n_a, g_ic * self.v_prev);
+    }
+
     fn stamp_stage(&self, mna: &mut MnaSystem, dt: f64, time: f64, stage: IntegrationStage) {
         match stage {
             IntegrationStage::BackwardEuler => self.stamp(mna, dt, time),
@@ -174,6 +182,12 @@ impl Component for Inductor {
     fn stamp(&self, mna: &mut MnaSystem, dt: f64, _time: f64) {
         let g_eq = dt / self.l;
         mna.stamp_conductance(self.n_a, self.n_b, g_eq);
+        mna.stamp_current_source(self.n_a, self.n_b, self.i_prev);
+    }
+
+    fn stamp_ic(&self, mna: &mut MnaSystem, _dt: f64, _time: f64) {
+        // Current source enforces exact `i = i_init` at t=0; tiny conductance avoids singular islands.
+        mna.stamp_conductance(self.n_a, self.n_b, 1e-9);
         mna.stamp_current_source(self.n_a, self.n_b, self.i_prev);
     }
 

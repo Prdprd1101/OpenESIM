@@ -9,13 +9,14 @@ interface ToolbarProps {
   onNewTab: () => void;
   onOpenCircuit: () => void;
   onSaveJson: () => void;
+  onReloadFromDisk: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onDelete: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFitToPage: () => void;
-  onSelectTool: (tool: "select" | "wire" | ComponentType) => void;
+  onSelectTool: (tool: "select" | "wire" | "rect" | "line" | "text" | ComponentType) => void;
   onRotate: () => void;
   onOpenSimControl: () => void;
   onRunSimulation: () => void;
@@ -31,6 +32,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onNewTab,
   onOpenCircuit,
   onSaveJson,
+  onReloadFromDisk,
   onUndo,
   onRedo,
   onDelete,
@@ -63,6 +65,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <path d="M2 2h10l2 2v10H2V2z" />
           <rect x="4" y="2" width="6" height="4" />
           <rect x="4" y="9" width="8" height="5" />
+        </svg>
+      </button>
+      <button type="button" className="tb-btn" data-tooltip="Refresh / Reload from Disk (F5)" onClick={onReloadFromDisk}>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+          <path d="M13.5 2.5v3.2h-3.2" />
         </svg>
       </button>
       <div className="tb-sep" />
@@ -141,6 +149,38 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       >
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
           <path d="M2 4h8l4 4-4 4H2V4z" />
+        </svg>
+      </button>
+      <div className="tb-sep" />
+
+      <button
+        type="button"
+        className={`tb-btn ${tool === "rect" ? "active" : ""}`}
+        data-tooltip="Draw Rectangle Frame (Annotation)"
+        onClick={() => onSelectTool("rect")}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.5 1.5">
+          <rect x="2" y="3" width="12" height="10" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className={`tb-btn ${tool === "line" ? "active" : ""}`}
+        data-tooltip="Draw Line (Annotation)"
+        onClick={() => onSelectTool("line")}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <line x1="2" y1="13" x2="14" y2="3" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className={`tb-btn ${tool === "text" ? "active" : ""}`}
+        data-tooltip="Place Text Note (Annotation)"
+        onClick={() => onSelectTool("text")}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <path d="M3 4h10M8 4v9M6 13h4" />
         </svg>
       </button>
       <div className="tb-sep" />

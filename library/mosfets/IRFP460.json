@@ -1,0 +1,25 @@
+{
+  "part_id": "IRFP460",
+  "category": "MOSFET",
+  "manufacturer": "Vishay",
+  "description": "500V 20A N-Channel Power MOSFET (TO-247AC)",
+  "component_type": "MOSFET",
+  "params": {
+    "r_on": 0.27,
+    "r_off": 1e6,
+    "v_ds_max": 500,
+    "i_d_max": 20,
+    "v_gs_th": 3.0,
+    "q_g_nc": 210
+  },
+  "thermal": {
+    "e_on_mj": 0.9,
+    "e_off_mj": 0.7,
+    "v_ref": 250.0,
+    "i_ref": 10.0,
+    "r_th_jc": 0.45,
+    "r_th_ca": 12.0,
+    "t_amb": 25.0,
+    "t_j_max": 150.0
+  }
+}

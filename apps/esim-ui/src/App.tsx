@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isTauriRuntime, type LintDiagnostic } from "./bridge/engine_client";
-import { PreviewEngineAdapter } from "./bridge/mock_adapter";
+import { isTauriRuntime, type LibraryPart, type LintDiagnostic } from "./bridge/engine_client";
 import { TauriEngineAdapter } from "./bridge/tauri_adapter";
+import { WasmEngineAdapter } from "./bridge/wasm_adapter";
 import { serializeCircuitJson } from "./canvas/netlist_sync";
 import { renderSchematic } from "./canvas/renderer";
 import {
@@ -16,6 +16,7 @@ import {
 import { computeFitToCircuitViewport, zoomToCursor } from "./canvas/viewport";
 import { CadTooltip } from "./components/CadTooltip";
 import { ElementBar } from "./components/ElementBar";
+import { QuickStyleBar } from "./components/QuickStyleBar";
 import { MenuBar, type MenuGroup } from "./components/MenuBar";
 import { StatusBar } from "./components/StatusBar";
 import { TabBar } from "./components/TabBar";
@@ -36,14 +37,18 @@ import {
 } from "./io/file_manager";
 import {
   BUCK_CLOSED_LOOP_PI_EXAMPLE,
+  BUCK_CONVERTER_EXAMPLE,
   BUCK_MCU_ARDUINO_EXAMPLE,
   SPWM_INVERTER_3PH_EXAMPLE,
+  SPWM_INVERTER_EXAMPLE,
 } from "./examples/buck_converter";
+import { PMSM_FOC_EXAMPLE } from "./examples/pmsm_foc_drive";
 import { DiagnosticsDialog } from "./panels/DiagnosticsDialog";
 import { LibraryBrowser } from "./panels/LibraryBrowser";
 import { PropertiesDialog } from "./panels/PropertiesDialog";
 import { RightInspectorDock } from "./panels/RightInspectorDock";
 import {
+  addAnnotationToActiveDoc,
   addBlankTab,
   addComponentToActiveDoc,
   addWireToActiveDoc,
@@ -54,16 +59,23 @@ import {
   getActiveDoc,
   loadCircuitIntoActiveDoc,
   markActiveDocClean,
+  moveAnnotationsInActiveDoc,
   moveSelectedGroupInActiveDoc,
+  pasteComponentsIntoActiveDoc,
   pushUndoForActiveDoc,
   redoActiveDoc,
   renameActiveDocAndMarkClean,
+  resetActiveDocToBlank,
   rotateSelectedGroupInActiveDoc,
   switchActiveDoc,
   undoActiveDoc,
+  updateAnnotationInActiveDoc,
   updateComponentLabelOffsetInActiveDoc,
   updateComponentPropsInActiveDoc,
+  updateComponentStyleInActiveDoc,
   updateMcuBlockInActiveDoc,
+  updateWireColorInActiveDoc,
+  type CopiedComponentSnapshot,
 } from "./state/circuit_store";
 import { createInitialSimState } from "./state/sim_store";
 import { createInitialUiState, DEFAULT_STATUS_MSG } from "./state/ui_store";
@@ -71,11 +83,12 @@ import { SYMBOL_DEFS } from "./symbols/iec_symbols";
 import type { ComponentType, RotationDeg } from "./types/schema";
 import { attachCanvasShortcuts } from "./utils/shortcuts";
 import { SimviewModal } from "./waveform/SimviewModal";
+import type { SimviewScreen } from "./waveform/simview_store";
 
 export const App: React.FC = () => {
   const isDesktop = useMemo(() => isTauriRuntime(), []);
   const engine = useMemo(
-    () => (isDesktop ? new TauriEngineAdapter() : new PreviewEngineAdapter()),
+    () => (isDesktop ? new TauriEngineAdapter() : new WasmEngineAdapter()),
     [isDesktop],
   );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -85,6 +98,8 @@ export const App: React.FC = () => {
   const activeRunIdRef = useRef<string | null>(null);
   const stopRequestedRef = useRef(false);
   const autosaveCheckedRef = useRef(false);
+  const clipboardRef = useRef<CopiedComponentSnapshot[]>([]);
+  const pasteCountRef = useRef<number>(0);
 
   const [workspace, setWorkspace] = useState(createInitialWorkspaceState);
   const [ui, setUi] = useState(createInitialUiState);
@@ -98,6 +113,14 @@ export const App: React.FC = () => {
   const [docBaseDirs, setDocBaseDirs] = useState<Record<string, string | undefined>>({});
   const [docFilePaths, setDocFilePaths] = useState<Record<string, string | undefined>>({});
   const [externalMcuBuffers, setExternalMcuBuffers] = useState<Record<string, string>>({});
+  const [libraryParts, setLibraryParts] = useState<LibraryPart[]>([]);
+  const [startupStage, setStartupStage] = useState<"engine" | "library" | "ready">("engine");
+  const [closeTabPromptDocId, setCloseTabPromptDocId] = useState<string | null>(null);
+  const [pendingDirtyAction, setPendingDirtyAction] = useState<{
+    promptText: string;
+    run: () => void;
+  } | null>(null);
+  const [simviewScreensByDoc, setSimviewScreensByDoc] = useState<Record<string, SimviewScreen[]>>({});
 
   const activeDoc = getActiveDoc(workspace);
   const activeBaseDir = docBaseDirs[activeDoc.id];
@@ -112,10 +135,15 @@ export const App: React.FC = () => {
     }
   }, [engine, sim.runId]);
 
-  // Sync Engine Badge with real engine.getCapabilities()
+  // Startup Splash initialization: load capabilities -> parts library -> ready (Phase 4.2: min 800ms display)
   useEffect(() => {
     let cancelled = false;
-    engine
+    setStartupStage("engine");
+    const minDisplayDelay = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 800);
+    });
+
+    const initWork = engine
       .getCapabilities()
       .then((caps) => {
         if (cancelled) return;
@@ -129,7 +157,22 @@ export const App: React.FC = () => {
         if (!cancelled) {
           setUi((u) => ({ ...u, engineMode: isDesktop ? "desktop" : "wasm" }));
         }
+      })
+      .then(() => {
+        if (cancelled) return;
+        setStartupStage("library");
+        return engine
+          .listLibraryParts()
+          .then((parts) => {
+            if (!cancelled) setLibraryParts(parts);
+          })
+          .catch(() => {});
       });
+
+    void Promise.all([initWork, minDisplayDelay]).finally(() => {
+      if (!cancelled) setStartupStage("ready");
+    });
+
     return () => {
       cancelled = true;
     };
@@ -236,24 +279,50 @@ export const App: React.FC = () => {
     setUi((u) => ({ ...u, statusMessage: msg }));
   }, []);
 
-  const selectTool = useCallback((tool: "select" | "wire" | ComponentType) => {
-    if (tool === "select" || tool === "wire") {
-      setUi((u) => ({
-        ...u,
-        tool,
-        placingType: null,
-        wireStart: null,
-        statusMessage: getToolStatusText(tool, null),
-      }));
-    } else {
-      setUi((u) => ({
-        ...u,
-        tool: "place",
-        placingType: tool,
-        wireStart: null,
-        statusMessage: getToolStatusText("place", tool),
-      }));
-    }
+  const selectTool = useCallback(
+    (tool: "select" | "wire" | "rect" | "line" | "text" | ComponentType) => {
+      if (
+        tool === "select" ||
+        tool === "wire" ||
+        tool === "rect" ||
+        tool === "line" ||
+        tool === "text"
+      ) {
+        setUi((u) => ({
+          ...u,
+          tool,
+          placingType: null,
+          placingPart: null,
+          wireStart: null,
+          annotationDrag: null,
+          statusMessage: getToolStatusText(tool, null),
+        }));
+      } else {
+        setUi((u) => ({
+          ...u,
+          tool: "place",
+          placingType: tool,
+          placingPart: null,
+          wireStart: null,
+          annotationDrag: null,
+          statusMessage: getToolStatusText("place", tool),
+        }));
+      }
+    },
+    [],
+  );
+
+  const handleSelectLibraryPart = useCallback((part: LibraryPart) => {
+    const compType = part.component_type as ComponentType;
+    setUi((u) => ({
+      ...u,
+      tool: "place",
+      placingType: compType,
+      placingPart: part,
+      wireStart: null,
+      annotationDrag: null,
+      statusMessage: `Place ${part.part_id} (${part.manufacturer}) — Left-Click to stamp, Right-Click/R to rotate, ESC to cancel.`,
+    }));
   }, []);
 
   const handleRunSimulation = useCallback(
@@ -330,6 +399,7 @@ export const App: React.FC = () => {
         }
 
         const serialLogs = await engine.getSerialLogs(run.runId).catch(() => []);
+        const thermalSummary = await engine.getThermalSummary(run.runId).catch(() => null);
         const solverWarningDiags: LintDiagnostic[] = (run.warnings ?? []).map((msg) => ({
           code: "SOLVER_WARNING",
           severity: "warning",
@@ -346,6 +416,7 @@ export const App: React.FC = () => {
           signals: run.signals,
           diagnostics: allDiagnostics,
           serialLogs,
+          thermalSummary,
           chunks,
           metrics,
         });
@@ -423,7 +494,12 @@ export const App: React.FC = () => {
 
   const handleCloseSimview = useCallback(() => {
     releaseCurrentRun();
-    setSim((s) => ({ ...createInitialSimState(), diagnostics: s.diagnostics }));
+    setSim((s) => ({
+      ...createInitialSimState(),
+      diagnostics: s.diagnostics,
+      serialLogs: s.serialLogs,
+      thermalSummary: s.thermalSummary,
+    }));
     setUi((u) => ({ ...u, simviewOpen: false, simviewMinimized: false }));
   }, [releaseCurrentRun]);
 
@@ -463,6 +539,7 @@ export const App: React.FC = () => {
         metrics[sig] = await engine.getMetrics(info.runId, sig);
       }
       const serialLogs = await engine.getSerialLogs(info.runId).catch(() => []);
+      const thermalSummary = await engine.getThermalSummary(info.runId).catch(() => null);
       setSim({
         status: "done",
         runId: info.runId,
@@ -471,6 +548,7 @@ export const App: React.FC = () => {
         signals: info.signals,
         diagnostics: [],
         serialLogs,
+        thermalSummary,
         chunks,
         metrics,
       });
@@ -557,18 +635,25 @@ export const App: React.FC = () => {
   }, [ui.tool, ui.placingType, ui.selectedCompIds]);
 
   const handleDelete = useCallback(() => {
-    if (ui.selectedCompIds.length === 0 && ui.selectedWireIds.length === 0) return;
-    const count = ui.selectedCompIds.length + ui.selectedWireIds.length;
+    const count =
+      ui.selectedCompIds.length + ui.selectedWireIds.length + ui.selectedAnnotationIds.length;
+    if (count === 0) return;
     setWorkspace((ws) =>
-      deleteSelectedGroupFromActiveDoc(ws, ui.selectedCompIds, ui.selectedWireIds),
+      deleteSelectedGroupFromActiveDoc(
+        ws,
+        ui.selectedCompIds,
+        ui.selectedWireIds,
+        ui.selectedAnnotationIds,
+      ),
     );
     setUi((u) => ({
       ...u,
       selectedCompIds: [],
       selectedWireIds: [],
+      selectedAnnotationIds: [],
       statusMessage: `Deleted ${count} selected object${count > 1 ? "s" : ""}.`,
     }));
-  }, [ui.selectedCompIds, ui.selectedWireIds]);
+  }, [ui.selectedCompIds, ui.selectedWireIds, ui.selectedAnnotationIds]);
 
   const handleZoomBy = useCallback((factor: number, clientX?: number, clientY?: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -619,18 +704,14 @@ export const App: React.FC = () => {
     [releaseCurrentRun],
   );
 
-  const handleCloseTab = useCallback(
-    (docId: string) => {
+  const finalizeCloseTab = useCallback(
+    (docId: string, clearSavedAuto = false) => {
       const target = workspace.docs.find((d) => d.id === docId);
       if (!target) return;
-      if (target.dirty) {
-        const confirmed = window.confirm(
-          `"${target.fileName}" has unsaved changes. Close this tab without saving?`,
-        );
-        if (!confirmed) return;
+      if (clearSavedAuto) {
+        void clearAutosave(docId);
       }
       releaseCurrentRun();
-      void clearAutosave(docId);
       setWorkspace((ws) => closeTab(ws, docId));
       setDocFilePaths((prev) => {
         const next = { ...prev };
@@ -642,12 +723,18 @@ export const App: React.FC = () => {
         delete next[docId];
         return next;
       });
+      setSimviewScreensByDoc((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
       setSim(createInitialSimState());
       setDiagDialog(null);
       setUi((u) => ({
         ...u,
         selectedCompIds: [],
         selectedWireIds: [],
+        selectedAnnotationIds: [],
         marqueeRect: null,
         editingCompId: null,
         wireStart: null,
@@ -659,31 +746,53 @@ export const App: React.FC = () => {
     [workspace.docs, releaseCurrentRun],
   );
 
-  const handleNewBlankTab = useCallback(() => {
+  const handleCloseTab = useCallback(
+    (docId: string) => {
+      const target = workspace.docs.find((d) => d.id === docId);
+      if (!target) return;
+      if (target.dirty) {
+        setCloseTabPromptDocId(docId);
+        return;
+      }
+      finalizeCloseTab(docId, true);
+    },
+    [workspace.docs, finalizeCloseTab],
+  );
+
+  const runNewBlankDocument = useCallback(() => {
+    void clearAutosave(activeDoc.id);
     releaseCurrentRun();
-    setWorkspace((ws) => addBlankTab(ws));
+    setWorkspace((ws) => resetActiveDocToBlank(ws));
+    setDocFilePaths({});
+    setDocBaseDirs({});
     setSim(createInitialSimState());
     setDiagDialog(null);
     setUi((u) => ({
       ...u,
       selectedCompIds: [],
       selectedWireIds: [],
+      selectedAnnotationIds: [],
       marqueeRect: null,
       editingCompId: null,
       wireStart: null,
       simviewOpen: false,
       simviewMinimized: false,
-      statusMessage: "Created new schematic tab.",
+      statusMessage: "Created new blank schematic (untitled.esim.json).",
     }));
-  }, [releaseCurrentRun]);
+  }, [activeDoc.id, releaseCurrentRun]);
 
-  const handleOpenCircuitPrompt = useCallback(async () => {
+  const handleNewBlankTab = useCallback(() => {
     if (activeDoc.dirty) {
-      const confirmed = window.confirm(
-        `"${activeDoc.fileName}" has unsaved changes. Open another file in this tab without saving?`,
-      );
-      if (!confirmed) return;
+      setPendingDirtyAction({
+        promptText: `Save changes to ${activeDoc.fileName} before creating a new schematic?`,
+        run: runNewBlankDocument,
+      });
+      return;
     }
+    runNewBlankDocument();
+  }, [activeDoc.dirty, activeDoc.fileName, runNewBlankDocument]);
+
+  const runOpenCircuitDialog = useCallback(async () => {
     if (isDesktop) {
       try {
         const opened = await openCircuitJsonDialog();
@@ -697,6 +806,7 @@ export const App: React.FC = () => {
           ...u,
           selectedCompIds: [],
           selectedWireIds: [],
+          selectedAnnotationIds: [],
           simviewOpen: false,
           simviewMinimized: false,
           statusMessage: `Opened ${opened.fileName}`,
@@ -708,7 +818,100 @@ export const App: React.FC = () => {
       return;
     }
     fileInputRef.current?.click();
-  }, [activeDoc.dirty, activeDoc.fileName, isDesktop, releaseCurrentRun, handleFitToPage, setStatus]);
+  }, [activeDoc.id, isDesktop, releaseCurrentRun, handleFitToPage, setStatus]);
+
+  const handleOpenCircuitPrompt = useCallback(async () => {
+    if (activeDoc.dirty) {
+      setPendingDirtyAction({
+        promptText: `Save changes to ${activeDoc.fileName} before opening another schematic?`,
+        run: () => void runOpenCircuitDialog(),
+      });
+      return;
+    }
+    await runOpenCircuitDialog();
+  }, [activeDoc.dirty, activeDoc.fileName, runOpenCircuitDialog]);
+
+  const handleReloadActiveFileFromDisk = useCallback(async () => {
+    const filePath = docFilePaths[activeDoc.id];
+    if (!filePath) {
+      setStatus("Reload from Disk (F5): open or save a local .esim.json file in Desktop mode first.");
+      return;
+    }
+    try {
+      const text = await readWorkspaceTextFile(filePath);
+      const parsed = parseCircuitFile(text);
+      releaseCurrentRun();
+      setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, activeDoc.fileName, parsed));
+      setSim(createInitialSimState());
+      setDiagDialog(null);
+      setUi((u) => ({
+        ...u,
+        selectedCompIds: [],
+        selectedWireIds: [],
+        selectedAnnotationIds: [],
+        simviewOpen: false,
+        simviewMinimized: false,
+        statusMessage: `Reloaded ${activeDoc.fileName} from disk.`,
+      }));
+      requestAnimationFrame(() => handleFitToPage(parsed));
+    } catch (err) {
+      setStatus(`Reload from Disk failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [activeDoc.id, activeDoc.fileName, docFilePaths, releaseCurrentRun, handleFitToPage, setStatus]);
+
+  const handleCopy = useCallback(() => {
+    if (ui.selectedCompIds.length === 0) return;
+    const snapshots: CopiedComponentSnapshot[] = [];
+    for (const cid of ui.selectedCompIds) {
+      const comp = activeDoc.circuit.electrical.find((c) => c.id === cid);
+      const layout = activeDoc.circuit.layout.components[cid];
+      if (comp && layout) {
+        snapshots.push({
+          component: structuredClone(comp),
+          layout: structuredClone(layout),
+        });
+      }
+    }
+    if (snapshots.length === 0) return;
+    clipboardRef.current = snapshots;
+    pasteCountRef.current = 0;
+    setStatus(`Copied ${snapshots.length} component${snapshots.length > 1 ? "s" : ""}.`);
+  }, [ui.selectedCompIds, activeDoc.circuit, setStatus]);
+
+  const handlePaste = useCallback(() => {
+    if (clipboardRef.current.length === 0) return;
+    pasteCountRef.current += 1;
+    const step = 20 * pasteCountRef.current;
+    setWorkspace((ws) => {
+      const { state, createdIds } = pasteComponentsIntoActiveDoc(ws, clipboardRef.current, step, step);
+      if (createdIds.length > 0) {
+        setUi((u) => ({
+          ...u,
+          tool: "select",
+          placingType: null,
+          placingPart: null,
+          selectedCompIds: createdIds,
+          selectedWireIds: [],
+          selectedAnnotationIds: [],
+          statusMessage: `Pasted ${createdIds.length} component${createdIds.length > 1 ? "s" : ""} (${createdIds.join(", ")}).`,
+        }));
+      }
+      return state;
+    });
+  }, []);
+
+  const handleSelectAll = useCallback(() => {
+    const allCompIds = activeDoc.circuit.electrical.map((c) => c.id);
+    const allWireIds = activeDoc.circuit.layout.wires.map((w) => w.id);
+    const allAnnIds = (activeDoc.circuit.layout.annotations ?? []).map((a) => a.id);
+    setUi((u) => ({
+      ...u,
+      selectedCompIds: allCompIds,
+      selectedWireIds: allWireIds,
+      selectedAnnotationIds: allAnnIds,
+      statusMessage: `Selected all (${allCompIds.length} components, ${allWireIds.length} wires).`,
+    }));
+  }, [activeDoc.circuit]);
 
   const handleSaveAsJson = useCallback(async () => {
     try {
@@ -744,39 +947,44 @@ export const App: React.FC = () => {
     await handleSaveAsJson();
   }, [isDesktop, docFilePaths, activeDoc.id, activeDoc.fileName, activeDoc.circuit, handleSaveAsJson, setStatus]);
 
-  // Periodic 30-second Temp Auto-save in Desktop mode
+  // Periodic 30-second Auto-save (Desktop Tauri temp file + Web IndexedDB)
   useEffect(() => {
-    if (!isDesktop || !activeDoc.dirty) return;
+    if (!activeDoc.dirty) return;
     const timer = window.setInterval(() => {
       void autosaveCircuit(activeDoc.id, activeDoc.circuit);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [isDesktop, activeDoc.id, activeDoc.dirty, activeDoc.circuit]);
+  }, [activeDoc.id, activeDoc.dirty, activeDoc.circuit]);
 
   const handleLoadExample = useCallback(
     (fileName: string, template: typeof BUCK_CLOSED_LOOP_PI_EXAMPLE) => {
+      const doLoad = () => {
+        releaseCurrentRun();
+        const cloned = structuredClone(template);
+        setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: undefined }));
+        setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: undefined }));
+        setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, fileName, cloned));
+        setSim(createInitialSimState());
+        setDiagDialog(null);
+        setUi((u) => ({
+          ...u,
+          selectedCompIds: [],
+          selectedWireIds: [],
+          selectedAnnotationIds: [],
+          simviewOpen: false,
+          simviewMinimized: false,
+          statusMessage: `Loaded example: ${fileName}. Press F8 to simulate.`,
+        }));
+        requestAnimationFrame(() => handleFitToPage(cloned));
+      };
       if (activeDoc.dirty) {
-        const confirmed = window.confirm(
-          `"${activeDoc.fileName}" has unsaved changes. Load "${fileName}" into this tab without saving?`,
-        );
-        if (!confirmed) return;
+        setPendingDirtyAction({
+          promptText: `Save changes to ${activeDoc.fileName} before loading ${fileName}?`,
+          run: doLoad,
+        });
+        return;
       }
-      releaseCurrentRun();
-      const cloned = structuredClone(template);
-      setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: undefined }));
-      setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: undefined }));
-      setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, fileName, cloned));
-      setSim(createInitialSimState());
-      setDiagDialog(null);
-      setUi((u) => ({
-        ...u,
-        selectedCompIds: [],
-        selectedWireIds: [],
-        simviewOpen: false,
-        simviewMinimized: false,
-        statusMessage: `Loaded example: ${fileName}. Press F8 to simulate.`,
-      }));
-      requestAnimationFrame(() => handleFitToPage(cloned));
+      doLoad();
     },
     [activeDoc.id, activeDoc.dirty, activeDoc.fileName, releaseCurrentRun, handleFitToPage],
   );
@@ -791,9 +999,10 @@ export const App: React.FC = () => {
         editingCompId: simComp.id,
       }));
     } else {
-      setStatus("No Simulation Control block on sheet. Place SimCtrl from bottom bar.");
+      selectTool("SimControl");
+      setStatus("Place SimCtrl on schematic, or double-click an existing SimCtrl block to configure dt / T_total / Solver.");
     }
-  }, [activeDoc.circuit.electrical, setStatus]);
+  }, [activeDoc.circuit.electrical, selectTool, setStatus]);
 
   const handleToggleDarkTheme = useCallback(() => {
     setUi((u) => {
@@ -829,7 +1038,9 @@ export const App: React.FC = () => {
           ...u,
           tool: "select",
           placingType: null,
+          placingPart: null,
           wireStart: null,
+          annotationDrag: null,
           marqueeRect: null,
           editingCompId: null,
           statusMessage: DEFAULT_STATUS_MSG,
@@ -845,10 +1056,20 @@ export const App: React.FC = () => {
       onZoomIn: () => handleZoomBy(1.2),
       onZoomOut: () => handleZoomBy(1 / 1.2),
       onFitToPage: () => handleFitToPage(),
-      onSpaceChange: (down) => setUi((u) => ({ ...u, spaceDown: down })),
+      onSpaceChange: (down) =>
+        setUi((u) => {
+          if (down && u.wireStart !== null) {
+            return { ...u, wireCornerMode: u.wireCornerMode === "hv" ? "vh" : "hv" };
+          }
+          return { ...u, spaceDown: down };
+        }),
       onNewTab: handleNewBlankTab,
       onSave: () => void handleSaveJson(),
       onSaveAs: () => void handleSaveAsJson(),
+      onCopy: handleCopy,
+      onPaste: handlePaste,
+      onSelectAll: handleSelectAll,
+      onReloadFromDisk: () => void handleReloadActiveFileFromDisk(),
     });
   }, [
     selectTool,
@@ -862,6 +1083,10 @@ export const App: React.FC = () => {
     handleNewBlankTab,
     handleSaveJson,
     handleSaveAsJson,
+    handleCopy,
+    handlePaste,
+    handleSelectAll,
+    handleReloadActiveFileFromDisk,
   ]);
 
   useEffect(() => {
@@ -877,24 +1102,83 @@ export const App: React.FC = () => {
 
   const toolCallbacks: CanvasToolCallbacks = useMemo(
     () => ({
-      onSelectGroup: (compIds, wireIds) =>
-        setUi((u) => ({ ...u, selectedCompIds: compIds, selectedWireIds: wireIds })),
+      onSelectGroup: (compIds, wireIds, annotationIds = []) =>
+        setUi((u) => ({
+          ...u,
+          selectedCompIds: compIds,
+          selectedWireIds: wireIds,
+          selectedAnnotationIds: annotationIds,
+        })),
       onSetMarquee: (rect) => setUi((u) => ({ ...u, marqueeRect: rect })),
       onPlaceComponent: (type, x, y, rot) => {
+        const part = ui.placingPart && ui.placingPart.component_type === type ? ui.placingPart : null;
         setWorkspace((ws) => {
-          const { state, createdId } = addComponentToActiveDoc(ws, type, x, y, rot);
+          const { state, createdId, blocked } = addComponentToActiveDoc(
+            ws,
+            type,
+            x,
+            y,
+            rot,
+            part?.params,
+            part?.part_id,
+          );
+          if (blocked) {
+            setStatus("Cannot place component directly on top of another component.");
+            return ws;
+          }
           setStatus(
-            `Placed ${createdId} at (${x}, ${y}). Click again to stamp more, Right-Click to rotate, ESC to exit.`,
+            `Placed ${createdId}${part ? ` [${part.part_id}]` : ""} at (${x}, ${y}). Click again to stamp more, Right-Click to rotate, ESC to exit.`,
           );
           return state;
         });
       },
-      onStartWire: (pt) => setUi((u) => ({ ...u, wireStart: pt })),
+      onCreateAnnotation: (kind, x1, y1, x2, y2) => {
+        const id = `ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const ann =
+          kind === "text"
+            ? {
+                id,
+                kind: "text" as const,
+                x: x1,
+                y: y1,
+                text: "Note",
+                color: ui.theme === "dark" ? "#f1f5f9" : "#1f4e8c",
+                fontSize: 13,
+              }
+            : {
+                id,
+                kind,
+                x: x1,
+                y: y1,
+                x2: x2 ?? x1 + 80,
+                y2: y2 ?? y1 + 40,
+                color: "#64748b",
+                dashed: kind === "rect",
+              };
+        setWorkspace((ws) => addAnnotationToActiveDoc(ws, ann));
+        setUi((u) => ({
+          ...u,
+          tool: "select",
+          selectedCompIds: [],
+          selectedWireIds: [],
+          selectedAnnotationIds: [id],
+          annotationDrag: null,
+          statusMessage:
+            kind === "text"
+              ? "Placed text note — edit text, color, or size in Quick Style Bar above."
+              : `Placed ${kind} annotation — customize style in bar above or press Del to remove.`,
+        }));
+      },
+      onSetAnnotationDrag: (drag) => setUi((u) => ({ ...u, annotationDrag: drag })),
+      onMoveAnnotations: (annIds, dx, dy) =>
+        setWorkspace((ws) => moveAnnotationsInActiveDoc(ws, annIds, dx, dy)),
+      onStartWire: (pt) => setUi((u) => ({ ...u, wireStart: pt, wireCornerMode: "hv" })),
       onCommitWire: (points) => {
         setWorkspace((ws) => addWireToActiveDoc(ws, points));
         setUi((u) => ({ ...u, wireStart: null }));
       },
       onCancelWire: () => setUi((u) => ({ ...u, wireStart: null })),
+      onSetWireCornerMode: (mode) => setUi((u) => (u.wireCornerMode === mode ? u : { ...u, wireCornerMode: mode })),
       onRotateGhost: () =>
         setUi((u) => {
           const nextRot = (((u.ghostRot + 90) % 360) as RotationDeg);
@@ -944,7 +1228,7 @@ export const App: React.FC = () => {
         })),
       onStatus: setStatus,
     }),
-    [selectTool, setStatus],
+    [selectTool, setStatus, ui.placingPart, ui.theme],
   );
 
   useEffect(() => {
@@ -1064,11 +1348,33 @@ export const App: React.FC = () => {
 
   const canvasClass = ui.isPanning
     ? "mode-pan"
-    : ui.tool === "wire" || ui.wireStart !== null || ui.hoveredPin !== null
+    : ui.tool === "wire" ||
+      ui.tool === "rect" ||
+      ui.tool === "line" ||
+      ui.tool === "text" ||
+      ui.wireStart !== null ||
+      ui.hoveredPin !== null
     ? "mode-wire"
     : ui.tool === "place"
     ? "mode-stamp"
     : "";
+
+  const selectedWireObj =
+    ui.selectedWireIds.length === 1 && ui.selectedCompIds.length === 0 && ui.selectedAnnotationIds.length === 0
+      ? activeDoc.circuit.layout.wires.find((w) => w.id === ui.selectedWireIds[0]) ?? null
+      : null;
+  const selectedAnnotationObj =
+    ui.selectedAnnotationIds.length === 1 && ui.selectedCompIds.length === 0 && ui.selectedWireIds.length === 0
+      ? (activeDoc.circuit.layout.annotations ?? []).find((a) => a.id === ui.selectedAnnotationIds[0]) ?? null
+      : null;
+  const selectedCompStyleObj =
+    ui.selectedCompIds.length === 1 && ui.selectedWireIds.length === 0 && ui.selectedAnnotationIds.length === 0
+      ? (() => {
+          const cid = ui.selectedCompIds[0];
+          const cl = activeDoc.circuit.layout.components[cid];
+          return cl ? { id: cid, label_color: cl.label_color, font_size: cl.font_size } : null;
+        })()
+      : null;
 
   const capsTooltip = ui.capabilities
     ? `Platform: ${ui.capabilities.platform.toUpperCase()} | Threads: ${ui.capabilities.maxThreads} | Parquet (.esim.res): ${
@@ -1084,17 +1390,26 @@ export const App: React.FC = () => {
         { label: "Open .esim.json...", shortcut: "Ctrl+O", action: handleOpenCircuitPrompt },
         { label: "Save .esim.json", shortcut: "Ctrl+S", action: () => void handleSaveJson() },
         { label: "Save As...", shortcut: "Ctrl+Shift+S", action: () => void handleSaveAsJson() },
+        { label: "Reload from Disk", shortcut: "F5", action: () => void handleReloadActiveFileFromDisk() },
         { sep: true },
         { label: "Open Simulation Result (.esim.res)...", action: () => void handleOpenResultPrompt() },
         { label: "Export Waveform CSV...", action: () => void handleExportCsv() },
         { sep: true },
-        { label: "Example: Buck Converter", shortcut: "24V→12V", action: () => handleSwitchDoc("buck") },
+        {
+          label: "Example: Buck Converter",
+          shortcut: "24V→12V",
+          action: () => handleLoadExample("buck_converter.esim.json", BUCK_CONVERTER_EXAMPLE),
+        },
         {
           label: "Example: Closed-Loop Buck (PI)",
           shortcut: "TR-BDF2",
           action: () => handleLoadExample("buck_closed_loop_pi.esim.json", BUCK_CLOSED_LOOP_PI_EXAMPLE),
         },
-        { label: "Example: SPWM Inverter", shortcut: "H-Bridge", action: () => handleSwitchDoc("inverter") },
+        {
+          label: "Example: SPWM Inverter",
+          shortcut: "H-Bridge",
+          action: () => handleLoadExample("spwm_inverter.esim.json", SPWM_INVERTER_EXAMPLE),
+        },
         {
           label: "Example: 3-Phase SPWM Inverter",
           shortcut: "FFT/THD",
@@ -1105,6 +1420,11 @@ export const App: React.FC = () => {
           shortcut: "C++ SIL",
           action: () => handleLoadExample("buck_mcu_arduino.esim.json", BUCK_MCU_ARDUINO_EXAMPLE),
         },
+        {
+          label: "Example: PMSM FOC Motor Drive",
+          shortcut: "dq0 Motor",
+          action: () => handleLoadExample("pmsm_foc_drive.esim.json", PMSM_FOC_EXAMPLE),
+        },
       ],
     },
     {
@@ -1112,6 +1432,10 @@ export const App: React.FC = () => {
       items: [
         { label: "Undo", shortcut: "Ctrl+Z", action: handleUndo },
         { label: "Redo", shortcut: "Ctrl+Y", action: handleRedo },
+        { sep: true },
+        { label: "Copy", shortcut: "Ctrl+C", action: handleCopy },
+        { label: "Paste", shortcut: "Ctrl+V", action: handlePaste },
+        { label: "Select All", shortcut: "Ctrl+A", action: handleSelectAll },
         { sep: true },
         { label: "Rotate 90°", shortcut: "R", action: handleRotate },
         { label: "Delete Selected", shortcut: "Del", action: handleDelete },
@@ -1150,6 +1474,7 @@ export const App: React.FC = () => {
         { label: "Power > Diode", action: () => selectTool("IdealDiode") },
         { sep: true },
         { label: "Sources > DC Voltage", action: () => selectTool("DCSource") },
+        { label: "Sources > AC Voltage (Vac)", action: () => selectTool("ACSource") },
         { label: "Sources > Constant", action: () => selectTool("Constant") },
         { label: "Sources > Sine Source", action: () => selectTool("SineSource") },
         { sep: true },
@@ -1159,6 +1484,7 @@ export const App: React.FC = () => {
         { label: "Control > PI Controller", action: () => selectTool("PI") },
         { label: "Control > Comparator", action: () => selectTool("Comparator") },
         { label: "Control > PWM Gate", action: () => selectTool("PWMGate") },
+        { label: "Control > Custom Block f(x)", action: () => selectTool("CustomBlock") },
         { sep: true },
         { label: "Other > MCU C-Block", action: () => selectTool("MCU") },
       ],
@@ -1175,6 +1501,10 @@ export const App: React.FC = () => {
       items: [
         { label: "Run Simulation", shortcut: "F8", action: () => void handleRunSimulation(false) },
         { label: "Run SIMVIEW", action: () => handleOpenSimview(false) },
+        {
+          label: "Thermal & Loss Analysis",
+          action: () => setUi((u) => ({ ...u, rightDockOpen: true, rightDockTab: "thermal" })),
+        },
         { sep: true },
         { label: "Simulation Control...", action: handleOpenSimControl },
       ],
@@ -1204,11 +1534,42 @@ export const App: React.FC = () => {
         {
           label: "About OpenESIM",
           action: () =>
-            setStatus("OpenESIM v0.9.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
+            setStatus("OpenESIM v1.0.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
         },
       ],
     },
   ];
+
+  // Phase 5.1: Hide workspace completely while Startup Splash is visible
+  if (startupStage !== "ready") {
+    return (
+      <div id="startup-splash" className="startup-splash-overlay" role="status" aria-live="polite">
+        <div className="startup-splash-card">
+          <img
+            className="startup-splash-img"
+            src="/splash-banner.jpeg"
+            alt="OpenESIM — Power Electronics & Control Simulator"
+          />
+          <div className="startup-splash-body">
+            <div className="startup-splash-row">
+              <span className="startup-splash-stage">
+                {startupStage === "engine"
+                  ? "Initializing Simulation Engine..."
+                  : "Loading Parts Library..."}
+              </span>
+              <span className="startup-splash-brand">OpenESIM v1.0.0</span>
+            </div>
+            <div className="startup-splash-track">
+              <div
+                className="startup-splash-fill"
+                style={{ width: startupStage === "engine" ? "45%" : "85%" }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div id="app" className={ui.theme === "dark" ? "theme-dark" : ""}>
@@ -1231,6 +1592,7 @@ export const App: React.FC = () => {
         menus={menus}
         openMenu={openMenu}
         engineMode={ui.engineMode}
+        isFallbackPreview={ui.capabilities?.isFallbackPreview}
         capsTooltip={capsTooltip}
         onToggleMenu={(id, e) => {
           e.stopPropagation();
@@ -1246,6 +1608,7 @@ export const App: React.FC = () => {
         onNewTab={handleNewBlankTab}
         onOpenCircuit={handleOpenCircuitPrompt}
         onSaveJson={handleSaveJson}
+        onReloadFromDisk={() => void handleReloadActiveFileFromDisk()}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onDelete={handleDelete}
@@ -1281,12 +1644,33 @@ export const App: React.FC = () => {
         <LibraryBrowser
           open={ui.leftDockOpen}
           activeToolType={ui.tool === "place" ? ui.placingType : null}
+          activePartId={ui.placingPart?.part_id ?? null}
+          libraryParts={libraryParts}
           onSelectElement={(type) => selectTool(type)}
+          onSelectPart={handleSelectLibraryPart}
           onClose={() => setUi((u) => ({ ...u, leftDockOpen: false }))}
         />
 
         <div id="center-col">
           <div id="canvas-wrap">
+            <QuickStyleBar
+              selectedWire={selectedWireObj}
+              selectedAnnotation={selectedAnnotationObj}
+              selectedCompStyle={selectedCompStyleObj}
+              onSetWireColor={(color) => {
+                if (!selectedWireObj) return;
+                setWorkspace((ws) => updateWireColorInActiveDoc(ws, [selectedWireObj.id], color));
+              }}
+              onUpdateAnnotation={(patch) => {
+                if (!selectedAnnotationObj) return;
+                setWorkspace((ws) => updateAnnotationInActiveDoc(ws, selectedAnnotationObj.id, patch));
+              }}
+              onDeleteAnnotation={handleDelete}
+              onSetCompStyle={(style) => {
+                if (!selectedCompStyleObj) return;
+                setWorkspace((ws) => updateComponentStyleInActiveDoc(ws, [selectedCompStyleObj.id], style));
+              }}
+            />
             <canvas
               id="schematic-canvas"
               ref={canvasRef}
@@ -1321,6 +1705,7 @@ export const App: React.FC = () => {
           circuit={activeDoc.circuit}
           diagnostics={sim.diagnostics}
           serialLogs={sim.serialLogs}
+          thermalSummary={sim.thermalSummary}
           focusCodeLine={focusCodeLine}
           capabilities={ui.capabilities}
           externalMcuCode={activeExternalMcuCode}
@@ -1402,6 +1787,16 @@ export const App: React.FC = () => {
               ? activeDoc.circuit.mcu.find((m) => m.id === editingComp.id) ?? null
               : null
           }
+          existingProbeNames={activeDoc.circuit.electrical
+            .filter(
+              (c) =>
+                c.id !== editingComp.id &&
+                (c.type === "VoltageProbe" ||
+                  c.type === "CurrentProbe" ||
+                  c.type === "DiffVoltageProbe"),
+            )
+            .map((c) => String(c.params.Name ?? "").trim())
+            .filter(Boolean)}
           onApply={(newId, params, display) => {
             setWorkspace((ws) =>
               updateComponentPropsInActiveDoc(ws, editingComp.id, newId, params, display),
@@ -1461,6 +1856,12 @@ export const App: React.FC = () => {
           fileName={sim.resultFileName ?? activeDoc.fileName}
           tStop={sim.tStop}
           signals={sim.signals}
+          initialScreens={simviewScreensByDoc[activeDoc.id]}
+          onScreensChange={(nextScreens) =>
+            setSimviewScreensByDoc((prev) =>
+              prev[activeDoc.id] === nextScreens ? prev : { ...prev, [activeDoc.id]: nextScreens },
+            )
+          }
           serialLogs={sim.serialLogs}
           chunks={sim.chunks}
           metrics={sim.metrics}
@@ -1478,6 +1879,134 @@ export const App: React.FC = () => {
           onClose={handleCloseSimview}
         />
       )}
+      {closeTabPromptDocId && (() => {
+        const promptDoc = workspace.docs.find((d) => d.id === closeTabPromptDocId);
+        if (!promptDoc) return null;
+        return (
+          <div id="close-tab-dialog" className="cad-dialog open" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="dlg-titlebar">
+              <span>Unsaved Changes</span>
+              <span className="dlg-close" onClick={() => setCloseTabPromptDocId(null)}>
+                ×
+              </span>
+            </div>
+            <div className="dlg-body">
+              <p>
+                Save changes to <strong>{promptDoc.fileName}</strong> before closing?
+              </p>
+            </div>
+            <div className="dlg-footer">
+              <button
+                type="button"
+                className="cad-btn primary"
+                onClick={() => {
+                  void (async () => {
+                    const targetId = promptDoc.id;
+                    const existingPath = docFilePaths[targetId];
+                    try {
+                      if (isDesktop && existingPath) {
+                        await saveCircuitJsonToPath(existingPath, promptDoc.circuit);
+                        setCloseTabPromptDocId(null);
+                        finalizeCloseTab(targetId, true);
+                      } else {
+                        const res = await downloadCircuitJson(promptDoc.fileName, promptDoc.circuit);
+                        if (res.saved) {
+                          setCloseTabPromptDocId(null);
+                          finalizeCloseTab(targetId, true);
+                        }
+                      }
+                    } catch (err) {
+                      setStatus(`Save before close failed: ${String(err)}`);
+                    }
+                  })();
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="cad-btn"
+                onClick={() => {
+                  const targetId = promptDoc.id;
+                  setCloseTabPromptDocId(null);
+                  finalizeCloseTab(targetId, true);
+                }}
+              >
+                No
+              </button>
+              <button
+                type="button"
+                className="cad-btn"
+                onClick={() => setCloseTabPromptDocId(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {pendingDirtyAction && (
+        <div id="dirty-action-dialog" className="cad-dialog open" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="dlg-titlebar">
+            <span>Unsaved Changes</span>
+            <span className="dlg-close" onClick={() => setPendingDirtyAction(null)}>
+              ×
+            </span>
+          </div>
+          <div className="dlg-body">
+            <p>{pendingDirtyAction.promptText}</p>
+          </div>
+          <div className="dlg-footer">
+            <button
+              type="button"
+              className="cad-btn primary"
+              onClick={() => {
+                void (async () => {
+                  const action = pendingDirtyAction;
+                  const existingPath = docFilePaths[activeDoc.id];
+                  try {
+                    if (isDesktop && existingPath) {
+                      await saveCircuitJsonToPath(existingPath, activeDoc.circuit);
+                      setPendingDirtyAction(null);
+                      action.run();
+                    } else {
+                      const res = await downloadCircuitJson(activeDoc.fileName, activeDoc.circuit);
+                      if (res.saved) {
+                        setPendingDirtyAction(null);
+                        action.run();
+                      }
+                    }
+                  } catch (err) {
+                    setStatus(`Save failed: ${String(err)}`);
+                  }
+                })();
+              }}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className="cad-btn"
+              onClick={() => {
+                const action = pendingDirtyAction;
+                setPendingDirtyAction(null);
+                action.run();
+              }}
+            >
+              Don&apos;t Save
+            </button>
+            <button
+              type="button"
+              className="cad-btn"
+              onClick={() => setPendingDirtyAction(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       <CadTooltip />
     </div>
   );

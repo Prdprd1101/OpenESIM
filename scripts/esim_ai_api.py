@@ -363,6 +363,93 @@ def debug_and_tune_mcu_demo(
             tmp_circuit.unlink()
 
 
+def optimize_thermal_demo() -> dict[str, Any]:
+    """
+    Phase 5 Checkpoint 5 AI Thermal Optimization Demo:
+    1. Builds a 48V -> 24V, 50kHz Buck Converter with `IRF540N` MOSFET from `library/`.
+    2. Runs simulation and reads `thermal` (`T_j`, `P_total`, `efficiencyPct`).
+    3. Swaps `S1` to `SiC_C3M0065090D` from `library/`, re-simulates, and verifies
+       junction temperature drops and efficiency rises.
+    """
+    tmp_file = REPO_ROOT / "examples" / "_tmp_thermal_opt_test.esim.json"
+    try:
+        irf = _run_cli(["library-load", "IRF540N"])
+        sic = _run_cli(["library-load", "SiC_C3M0065090D"])
+
+        def build_buck(part: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "schema_version": "1.0",
+                "simulation": {"dt_max": 1e-6, "t_stop": 0.015, "solver": "tr_bdf2"},
+                "electrical": [
+                    {"id": "V1", "type": "DCSource", "nodes": ["vin", "gnd"], "params": {"v": 48.0}},
+                    {
+                        "id": "S1",
+                        "type": "MOSFET",
+                        "nodes": ["vin", "sw"],
+                        "gate": "pwm",
+                        "params": {
+                            "part_id": part["part_id"],
+                            "r_on": part["params"]["r_on"],
+                            "r_off": part["params"]["r_off"],
+                            "freq": 50000.0,
+                            "duty": 0.5,
+                        },
+                    },
+                    {
+                        "id": "D1",
+                        "type": "IdealDiode",
+                        "nodes": ["gnd", "sw"],
+                        "params": {"part_id": "MUR1560", "v_f": 0.7, "r_on": 0.02},
+                    },
+                    {"id": "L1", "type": "Inductor", "nodes": ["sw", "vout"], "params": {"l": 220e-6}},
+                    {"id": "C1", "type": "Capacitor", "nodes": ["vout", "gnd"], "params": {"c": 470e-6}},
+                    {"id": "R1", "type": "Resistor", "nodes": ["vout", "gnd"], "params": {"r": 6.0}},
+                    {"id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {}},
+                ],
+                "controls": [],
+                "mcu": [],
+                "layout": {"grid_size": 20, "components": {}, "wires": [], "labels": []},
+                "probes": ["V(vout)"],
+            }
+
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            json.dump(build_buck(irf), f, indent=2)
+        res_si = run_simulation(tmp_file)
+        assert res_si.get("valid"), f"IRF540N run failed: {res_si}"
+        th_si = res_si["thermal"]
+        s1_si = next(d for d in th_si["devices"] if d["id"] == "S1")
+
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            json.dump(build_buck(sic), f, indent=2)
+        res_sic = run_simulation(tmp_file)
+        assert res_sic.get("valid"), f"SiC run failed: {res_sic}"
+        th_sic = res_sic["thermal"]
+        s1_sic = next(d for d in th_sic["devices"] if d["id"] == "S1")
+
+        assert s1_sic["tJunctionC"] < s1_si["tJunctionC"], (
+            f"Expected SiC Tj ({s1_sic['tJunctionC']}) < IRF540N Tj ({s1_si['tJunctionC']})"
+        )
+        assert th_sic["efficiencyPct"] > th_si["efficiencyPct"], (
+            f"Expected SiC eff ({th_sic['efficiencyPct']}) > IRF540N eff ({th_si['efficiencyPct']})"
+        )
+        print(
+            f"[AI Thermal Opt] IRF540N: P={s1_si['pTotalW']:.3f}W, Tj={s1_si['tJunctionC']:.1f}C, "
+            f"Eff={th_si['efficiencyPct']:.2f}% -> "
+            f"SiC_C3M0065090D: P={s1_sic['pTotalW']:.3f}W, Tj={s1_sic['tJunctionC']:.1f}C, "
+            f"Eff={th_sic['efficiencyPct']:.2f}%"
+        )
+        return {
+            "irf540n_tj_c": round(s1_si["tJunctionC"], 2),
+            "sic_tj_c": round(s1_sic["tJunctionC"], 2),
+            "irf540n_eff_pct": round(th_si["efficiencyPct"], 2),
+            "sic_eff_pct": round(th_sic["efficiencyPct"], 2),
+        }
+    finally:
+        if tmp_file.exists():
+            tmp_file.unlink()
+
+
 if __name__ == "__main__":
     tune_buck_pi_demo()
     debug_and_tune_mcu_demo()
+    optimize_thermal_demo()

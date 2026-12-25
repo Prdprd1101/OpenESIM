@@ -1,13 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { BUILT_IN_LIBRARY_PARTS } from "../library/default_parts";
 import type {
   EngineCapabilities,
   EngineClient,
   FftSpectrum,
+  LibraryPart,
   LintDiagnostic,
   OpenedResultInfo,
   SerialLogEntry,
   SignalMetrics,
+  ThermalSummary,
   WaveformBinaryChunk,
   WaveformQuery,
 } from "./engine_client";
@@ -141,6 +144,15 @@ export class TauriEngineAdapter implements EngineClient {
     }
   }
 
+  async getThermalSummary(runId: string): Promise<ThermalSummary | null> {
+    try {
+      const res = await invoke<ThermalSummary | null>("get_thermal_summary", { runId });
+      return res ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async createFirmwareFile(relPath: string, board: string, baseDir?: string): Promise<string> {
     return invoke<string>("create_firmware_file", {
       relPath,
@@ -201,5 +213,14 @@ export class TauriEngineAdapter implements EngineClient {
     });
     if (outputPath) return;
     return new Uint8Array(bytes);
+  }
+
+  async listLibraryParts(): Promise<LibraryPart[]> {
+    try {
+      const parts = await invoke<LibraryPart[]>("list_library_parts");
+      return Array.isArray(parts) && parts.length > 0 ? parts : BUILT_IN_LIBRARY_PARTS;
+    } catch {
+      return BUILT_IN_LIBRARY_PARTS;
+    }
   }
 }

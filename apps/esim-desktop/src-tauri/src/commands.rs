@@ -1,6 +1,10 @@
 use crate::state::{AppEngineState, StoredRun};
 use esim_core::io::export_csv_bytes;
 use esim_core::io::result_file::{load_esim_res, save_esim_res, ResultMetadata};
+use esim_core::library::{
+    list_library_parts as core_list_library_parts, load_library_part as core_load_library_part,
+    LibraryPart,
+};
 use esim_core::linter::{lint_circuit_result_with_base_dir, LintDiagnostic, LintResult};
 use esim_core::mcu::comm::SerialLogEntry;
 use esim_core::mcu::compiler::find_cpp_compiler;
@@ -8,6 +12,7 @@ use esim_core::metrics::{compute_fft, compute_metrics_window, decimate_minmax, S
 use esim_core::schema::CircuitFile;
 use esim_core::solver::mna::SolverError;
 use esim_core::solver::{run_simulation_with_options, RunOptions};
+use esim_core::thermal::{analyze_thermal, ThermalSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Component, PathBuf};
@@ -87,6 +92,34 @@ fn default_examples_dir() -> Option<PathBuf> {
                 return Some(candidate);
             }
         }
+    }
+    None
+}
+
+/// Locate the repository `library/` directory for Power Library JSON parts.
+fn default_library_dir() -> Option<PathBuf> {
+    if let Ok(cwd) = std::env::current_dir() {
+        let candidate = cwd.join("library");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors() {
+            let candidate = ancestor.join("library");
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+    }
+    // Compile-time fallback for unit tests running from `apps/esim-desktop/src-tauri`
+    let manifest_candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("library");
+    if manifest_candidate.is_dir() {
+        return Some(manifest_candidate);
     }
     None
 }
@@ -215,19 +248,23 @@ pub fn validate_allowed_path(path_str: &str, allowed_exts: &[&str]) -> Result<Pa
 }
 
 #[tauri::command]
-pub fn get_capabilities() -> EngineCapabilities {
-    let local_cpp_compiler = find_cpp_compiler().is_some();
-    let max_threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+pub async fn get_capabilities() -> Result<EngineCapabilities, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let local_cpp_compiler = find_cpp_compiler().is_some();
+        let max_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
 
-    EngineCapabilities {
-        platform: "desktop".to_string(),
-        local_cpp_compiler,
-        supports_parquet: true,
-        supports_native_dialog: true,
-        max_threads,
-    }
+        EngineCapabilities {
+            platform: "desktop".to_string(),
+            local_cpp_compiler,
+            supports_parquet: true,
+            supports_native_dialog: true,
+            max_threads,
+        }
+    })
+    .await
+    .map_err(|e| format!("Failed to probe engine capabilities: {e}"))
 }
 
 #[tauri::command]
@@ -310,8 +347,11 @@ pub async fn run_simulation(
         base_dir: effective_base,
     };
 
+    let lib_dir = default_library_dir();
     let sim_res = tauri::async_runtime::spawn_blocking(move || {
-        run_simulation_with_options(&circuit, &options)
+        let res = run_simulation_with_options(&circuit, &options)?;
+        let thermal = analyze_thermal(&circuit, &res, lib_dir.as_deref());
+        Ok::<(esim_core::solver::SimulationResult, ThermalSummary), SolverError>((res, thermal))
     })
     .await
     .map_err(|e| format!("Simulation worker thread panicked: {e}"))?;
@@ -320,8 +360,8 @@ pub async fn run_simulation(
         flags.remove(&run_id);
     }
 
-    let result = match sim_res {
-        Ok(res) => res,
+    let (result, thermal) = match sim_res {
+        Ok(pair) => pair,
         Err(SolverError::McuCompileFailed(diags)) => {
             let payload = serde_json::to_string(&diags).unwrap_or_else(|_| "[]".to_string());
             return Err(format!("MCU_COMPILE_DIAGNOSTICS:{payload}"));
@@ -356,6 +396,7 @@ pub async fn run_simulation(
                 circuit_name: "schematic.esim.json".to_string(),
                 solver: solver_name,
                 t_stop: actual_t_stop,
+                thermal: Some(thermal),
             },
         );
     }
@@ -506,6 +547,21 @@ pub fn get_fft(
     }
 
     Ok(Response::new(buf))
+}
+
+#[tauri::command]
+pub fn get_thermal_summary(
+    run_id: String,
+    state: State<'_, AppEngineState>,
+) -> Result<Option<ThermalSummary>, String> {
+    let runs = state
+        .runs
+        .lock()
+        .map_err(|_| "Failed to lock runs store".to_string())?;
+    let stored = runs
+        .get(&run_id)
+        .ok_or_else(|| format!("Unknown runId: {run_id}"))?;
+    Ok(stored.thermal.clone())
 }
 
 #[tauri::command]
@@ -670,6 +726,7 @@ pub fn open_result(
                 circuit_name: metadata.circuit_name,
                 solver: metadata.solver,
                 t_stop,
+                thermal: None,
             },
         );
     }
@@ -812,6 +869,201 @@ pub fn autosave_clear(doc_id: Option<String>, app: AppHandle) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+fn list_library_parts_sync() -> Result<Vec<LibraryPart>, String> {
+    let dir = default_library_dir()
+        .ok_or_else(|| "Power component library directory ('library/') not found.".to_string())?;
+    core_list_library_parts(&dir)
+}
+
+#[tauri::command]
+pub async fn list_library_parts() -> Result<Vec<LibraryPart>, String> {
+    tauri::async_runtime::spawn_blocking(list_library_parts_sync)
+        .await
+        .map_err(|e| format!("Failed to scan library directory: {e}"))?
+}
+
+#[tauri::command]
+pub fn load_library_part(part_id: String) -> Result<LibraryPart, String> {
+    let dir = default_library_dir()
+        .ok_or_else(|| "Power component library directory ('library/') not found.".to_string())?;
+    core_load_library_part(&dir, &part_id)
+}
+
+fn expand_sweep_cases(spec: &serde_json::Value) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, String> {
+    if let Some(arr) = spec.as_array() {
+        return arr
+            .iter()
+            .map(|v| {
+                v.as_object()
+                    .cloned()
+                    .ok_or_else(|| "Each sweep case must be a JSON object.".to_string())
+            })
+            .collect();
+    }
+    if let Some(obj) = spec.as_object() {
+        if let Some(cases) = obj.get("cases").and_then(|v| v.as_array()) {
+            return cases
+                .iter()
+                .map(|v| {
+                    v.as_object()
+                        .cloned()
+                        .ok_or_else(|| "Each entry in 'cases' must be a JSON object.".to_string())
+                })
+                .collect();
+        }
+        if let Some(params) = obj.get("params").and_then(|v| v.as_object()) {
+            let mut acc: Vec<serde_json::Map<String, serde_json::Value>> =
+                vec![serde_json::Map::new()];
+            for (k, vals) in params {
+                let list = vals
+                    .as_array()
+                    .ok_or_else(|| format!("Sweep parameter '{k}' must be an array of values."))?;
+                let mut next = Vec::with_capacity(acc.len() * list.len().max(1));
+                for base in &acc {
+                    for val in list {
+                        let mut m = base.clone();
+                        m.insert(k.clone(), val.clone());
+                        next.push(m);
+                    }
+                }
+                acc = next;
+            }
+            return Ok(acc);
+        }
+    }
+    Err("Invalid sweep_spec_json: expected array of cases, { \"cases\": [...] }, or { \"params\": {...} }.".to_string())
+}
+
+fn execute_batch_sweep(
+    circuit_json: &str,
+    sweep_spec_json: &str,
+    threads: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    let base_circuit: CircuitFile = serde_json::from_str(circuit_json)
+        .map_err(|e| format!("Failed to parse circuit JSON: {e}"))?;
+    let spec: serde_json::Value = serde_json::from_str(sweep_spec_json)
+        .map_err(|e| format!("Failed to parse sweep spec JSON: {e}"))?;
+    let cases = expand_sweep_cases(&spec)?;
+
+    let avail = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let num_threads = threads.unwrap_or(avail).clamp(1, avail.max(1)).min(cases.len().max(1));
+    let started = std::time::Instant::now();
+
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let results_mutex: std::sync::Mutex<Vec<(usize, serde_json::Value)>> =
+        std::sync::Mutex::new(Vec::with_capacity(cases.len()));
+
+    std::thread::scope(|s| {
+        for _ in 0..num_threads {
+            let base_ref = &base_circuit;
+            let cases_ref = &cases;
+            let idx_ref = &next_idx;
+            let res_ref = &results_mutex;
+            s.spawn(move || {
+                loop {
+                    let i = idx_ref.fetch_add(1, Ordering::Relaxed);
+                    if i >= cases_ref.len() {
+                        break;
+                    }
+                    let case_map = &cases_ref[i];
+                    let mut c = base_ref.clone();
+                    let mut apply_err: Option<String> = None;
+                    for (key, val) in case_map {
+                        let num = val.as_f64().or_else(|| {
+                            val.as_str()
+                                .and_then(|s| esim_core::schema::parse_engineering_value(s).ok())
+                        });
+                        let Some(v) = num else {
+                            apply_err = Some(format!("Non-numeric sweep value for '{key}'"));
+                            break;
+                        };
+                        if let Some((comp_id, param)) = key.split_once('.') {
+                            if let Err(e) = c.set_component_param(comp_id, param, v) {
+                                apply_err = Some(e);
+                                break;
+                            }
+                        } else {
+                            apply_err = Some(format!("Sweep key '{key}' must be 'CompId.param'"));
+                            break;
+                        }
+                    }
+
+                    let entry = if let Some(err) = apply_err {
+                        serde_json::json!({ "index": i, "params": case_map, "ok": false, "error": err })
+                    } else {
+                        let probe_pairs = c.resolved_probe_signals();
+                        match run_simulation_with_options(&c, &RunOptions::default()) {
+                            Ok(sim) => {
+                                let mut metrics = serde_json::Map::new();
+                                for (disp, core_key) in probe_pairs {
+                                    if let Some(vals) = sim.signals.get(&core_key) {
+                                        let m = compute_metrics_window(&sim.time, vals, None, None);
+                                        if let Ok(mv) = serde_json::to_value(m) {
+                                            metrics.insert(disp, mv);
+                                        }
+                                    }
+                                }
+                                serde_json::json!({
+                                    "index": i,
+                                    "params": case_map,
+                                    "ok": true,
+                                    "pointCount": sim.time.len(),
+                                    "metrics": metrics,
+                                })
+                            }
+                            Err(e) => serde_json::json!({
+                                "index": i,
+                                "params": case_map,
+                                "ok": false,
+                                "error": e.to_string(),
+                            }),
+                        }
+                    };
+
+                    if let Ok(mut guard) = res_ref.lock() {
+                        guard.push((i, entry));
+                    }
+                }
+            });
+        }
+    });
+
+    let mut pairs = results_mutex
+        .into_inner()
+        .map_err(|_| "Sweep results lock poisoned".to_string())?;
+    pairs.sort_by_key(|(idx, _)| *idx);
+    let results: Vec<serde_json::Value> = pairs.into_iter().map(|(_, v)| v).collect();
+    let succeeded = results
+        .iter()
+        .filter(|r| r.get("ok").and_then(|b| b.as_bool()) == Some(true))
+        .count();
+    let failed = results.len() - succeeded;
+
+    Ok(serde_json::json!({
+        "totalCases": results.len(),
+        "succeeded": succeeded,
+        "failed": failed,
+        "threads": num_threads,
+        "elapsedMs": started.elapsed().as_millis(),
+        "results": results,
+    }))
+}
+
+#[tauri::command]
+pub async fn run_batch_sweep(
+    circuit_json: String,
+    sweep_spec_json: String,
+    threads: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        execute_batch_sweep(&circuit_json, &sweep_spec_json, threads)
+    })
+    .await
+    .map_err(|e| format!("Batch sweep worker panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -965,6 +1217,7 @@ mod tests {
             circuit_name: "diff_test.esim.json".to_string(),
             solver: "backward_euler".to_string(),
             t_stop: 0.002,
+            thermal: None,
         };
 
         // 1. Waveform chunk & metrics via display alias "V(R1)" -> "diff:VD1"
@@ -1002,5 +1255,181 @@ mod tests {
         let reloaded_vals = reloaded_sim.signals.get("V(R1)").expect("reloaded V(R1)");
         let reloaded_m = compute_metrics_window(&reloaded_sim.time, reloaded_vals, None, None);
         assert!((reloaded_m.avg - 6.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn test_list_and_load_library_parts() {
+        let parts = list_library_parts_sync().expect("should list library parts");
+        assert!(parts.len() >= 8, "Expected >= 8 parts, got {}", parts.len());
+        let irf = load_library_part("IRF540N".into()).expect("IRF540N should exist");
+        assert_eq!(irf.part_id, "IRF540N");
+        assert_eq!(irf.category, "MOSFET");
+        assert!(load_library_part("NON_EXISTENT_PART".into()).is_err());
+    }
+
+    #[test]
+    fn test_run_batch_sweep_and_layout_annotations_preserved() {
+        let circuit_json = r##"{
+          "schema_version": "0.2",
+          "simulation": { "dt_max": 1e-4, "t_stop": 0.002, "solver": "backward_euler" },
+          "electrical": [
+            { "id": "V1", "type": "DCSource", "nodes": ["vin", "gnd"], "params": { "v": 10.0 } },
+            { "id": "R1", "type": "Resistor", "nodes": ["vin", "vout"], "params": { "r": 10.0 } },
+            { "id": "R2", "type": "Resistor", "nodes": ["vout", "gnd"], "params": { "r": 10.0 } },
+            { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} }
+          ],
+          "controls": [],
+          "mcu": [],
+          "layout": {
+            "grid_size": 20,
+            "components": {},
+            "wires": [{ "id": "w1", "node": "vin", "points": [[0, 0], [40, 0]], "color": "#ff0000" }],
+            "labels": [],
+            "annotations": [{ "id": "a1", "kind": "text", "x": 20, "y": 20, "text": "Phase 4 Note", "color": "#0055aa", "fontSize": 14 }]
+          },
+          "probes": ["V(vout)"]
+        }"##;
+
+        // Verify Preserve-on-Pass-Through for layout.annotations & wires[].color
+        let parsed: CircuitFile = serde_json::from_str(circuit_json).unwrap();
+        let roundtrip = serde_json::to_string(&parsed).unwrap();
+        assert!(roundtrip.contains("Phase 4 Note"));
+        assert!(roundtrip.contains("#ff0000"));
+
+        // Verify multi-threaded batch sweep
+        let sweep_spec = r#"{ "params": { "R2.r": [10.0, 30.0, 90.0] } }"#;
+        let out = execute_batch_sweep(circuit_json, sweep_spec, Some(2)).unwrap();
+        assert_eq!(out["totalCases"].as_u64(), Some(3));
+        assert_eq!(out["succeeded"].as_u64(), Some(3));
+        assert_eq!(out["failed"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn test_report3_current_probe_highz_gate_and_pulse_source() {
+        // 1. CurrentProbe named "I(load)" next to vout in Buck + PI preserves vout & measures current
+        let buck_pi_json = r#"{
+          "schema_version": "0.2",
+          "simulation": { "dt_max": 2e-6, "t_stop": 0.025, "solver": "tr_bdf2" },
+          "electrical": [
+            { "id": "V1", "type": "DCSource", "nodes": ["vin", "gnd"], "params": { "v": 24.0 } },
+            { "id": "S1", "type": "IdealSwitch", "nodes": ["vin", "sw"], "gate": "gate1", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+            { "id": "D1", "type": "IdealDiode", "nodes": ["gnd", "sw"], "params": { "v_f": 0.0 } },
+            { "id": "L1", "type": "Inductor", "nodes": ["sw", "vout"], "params": { "l": 470e-6 } },
+            { "id": "C1", "type": "Capacitor", "nodes": ["vout", "gnd"], "params": { "c": 470e-6 } },
+            { "id": "IP_LOAD", "type": "CurrentProbe", "nodes": ["vout", "r_top"], "params": { "Name": "I(load)" } },
+            { "id": "R1", "type": "Resistor", "nodes": ["r_top", "gnd"], "params": { "r": 10.0 } },
+            { "id": "VP1", "type": "VoltageProbe", "nodes": ["vout"], "params": { "Name": "V(vout)" } },
+            { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} }
+          ],
+          "controls": [
+            { "id": "Vref", "type": "Constant", "in": [], "out": "ref_v", "params": { "value": 12.0 } },
+            { "id": "Err", "type": "Sum", "in": ["ref_v", "-vout"], "out": "err_v", "params": {} },
+            { "id": "PI1", "type": "PI", "in": ["err_v"], "out": "ctrl_v", "params": { "kp": 0.02, "ki": 40.0, "min": 0.05, "max": 0.95 } },
+            { "id": "PWM1", "type": "PWM", "in": ["ctrl_v"], "out": "gate1", "params": { "freq": 20000.0 } }
+          ],
+          "mcu": [],
+          "layout": { "grid_size": 20, "components": {}, "wires": [], "labels": [] },
+          "probes": ["V(vout)", "I(load)"]
+        }"#;
+        let c1: CircuitFile = serde_json::from_str(buck_pi_json).unwrap();
+        let lint1 = lint_circuit_result_with_base_dir(&c1, None);
+        assert!(lint1.valid, "Buck+PI with I(load) lint failed: {:?}", lint1.diagnostics);
+        let probes1 = c1.resolved_probe_signals();
+        let res1 = run_simulation_with_options(&c1, &RunOptions::default()).unwrap();
+        let mut aliases1 = HashMap::new();
+        for (disp, key) in probes1 {
+            if res1.signals.contains_key(&key) {
+                aliases1.insert(disp, key);
+            }
+        }
+        let stored1 = StoredRun {
+            result: res1,
+            signal_aliases: aliases1,
+            probed_signals: vec!["V(vout)".into(), "I(load)".into()],
+            circuit_name: "buck_iload".into(),
+            solver: "tr_bdf2".into(),
+            t_stop: 0.025,
+            thermal: None,
+        };
+        let vout_m = compute_metrics_window(&stored1.result.time, stored1.resolve_signal("V(vout)").unwrap(), Some(0.018), None);
+        let iload_m = compute_metrics_window(&stored1.result.time, stored1.resolve_signal("I(load)").unwrap(), Some(0.018), None);
+        assert!((vout_m.avg - 12.0).abs() < 0.3, "Expected V(vout) ~12V, got {}", vout_m.avg);
+        assert!((iload_m.avg - 1.2).abs() < 0.05, "Expected I(load) ~1.2A, got {}", iload_m.avg);
+
+        // 2. DCSource -> R2 -> MOSFET.gate (Electrical High-Z Gate): 0 lint errors & switch turns ON
+        let highz_json = r#"{
+          "schema_version": "0.2",
+          "simulation": { "dt_max": 1e-4, "t_stop": 0.002, "solver": "backward_euler" },
+          "electrical": [
+            { "id": "V1", "type": "DCSource", "nodes": ["vin", "gnd"], "params": { "v": 12.0 } },
+            { "id": "Vgate", "type": "DCSource", "nodes": ["vg_src", "gnd"], "params": { "v": 10.0 } },
+            { "id": "R2", "type": "Resistor", "nodes": ["vg_src", "gate_n"], "params": { "r": 100.0 } },
+            { "id": "M1", "type": "MOSFET", "nodes": ["vin", "vload", "gate_n"], "params": { "r_on": 0.01, "v_th": 2.5 } },
+            { "id": "Rload", "type": "Resistor", "nodes": ["vload", "gnd"], "params": { "r": 10.0 } },
+            { "id": "VP1", "type": "VoltageProbe", "nodes": ["vload"], "params": { "Name": "V(vload)" } },
+            { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} }
+          ],
+          "controls": [],
+          "mcu": [],
+          "layout": { "grid_size": 20, "components": {}, "wires": [], "labels": [] },
+          "probes": ["V(vload)"]
+        }"#;
+        let c2: CircuitFile = serde_json::from_str(highz_json).unwrap();
+        let lint2 = lint_circuit_result_with_base_dir(&c2, None);
+        assert!(lint2.valid && lint2.diagnostics.is_empty(), "High-Z gate lint failed: {:?}", lint2.diagnostics);
+        let res2 = run_simulation_with_options(&c2, &RunOptions::default()).unwrap();
+        let vload_m = compute_metrics_window(&res2.time, &res2.signals["vload"], None, None);
+        assert!((vload_m.avg - 12.0).abs() < 0.05, "MOSFET with High-Z gate should turn ON (~12V), got {}", vload_m.avg);
+
+        // 3. PulseVoltageSource driving resistive load
+        let pulse_json = r#"{
+          "schema_version": "0.2",
+          "simulation": { "dt_max": 2e-6, "t_stop": 0.001, "solver": "tr_bdf2" },
+          "electrical": [
+            { "id": "VPulse", "type": "PulseVoltageSource", "nodes": ["vp", "gnd"], "params": { "v_low": 0.0, "v_high": 10.0, "freq": 20000.0, "duty": 0.5 } },
+            { "id": "R1", "type": "Resistor", "nodes": ["vp", "gnd"], "params": { "r": 10.0 } },
+            { "id": "P1", "type": "VoltageProbe", "nodes": ["vp"], "params": { "Name": "V(vp)" } },
+            { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} }
+          ],
+          "controls": [],
+          "mcu": [],
+          "layout": { "grid_size": 20, "components": {}, "wires": [], "labels": [] },
+          "probes": ["V(vp)"]
+        }"#;
+        let c3: CircuitFile = serde_json::from_str(pulse_json).unwrap();
+        let lint3 = lint_circuit_result_with_base_dir(&c3, None);
+        assert!(lint3.valid, "PulseVoltageSource lint failed: {:?}", lint3.diagnostics);
+        let res3 = run_simulation_with_options(&c3, &RunOptions::default()).unwrap();
+        let vp_m = compute_metrics_window(&res3.time, &res3.signals["vp"], None, None);
+        assert!((vp_m.avg - 5.0).abs() < 0.15, "Expected PulseVoltageSource avg ~5.0V, got {}", vp_m.avg);
+    }
+
+    #[test]
+    fn test_get_thermal_summary_returns_valid_efficiency_and_losses() {
+        let buck_json = r#"{
+          "schema_version": "1.0",
+          "simulation": { "dt_max": 2e-6, "t_stop": 0.02, "solver": "tr_bdf2" },
+          "electrical": [
+            { "id": "V1", "type": "DCSource", "nodes": ["vin", "gnd"], "params": { "v": 24.0 } },
+            { "id": "S1", "type": "MOSFET", "nodes": ["vin", "sw"], "gate": "pwm1", "params": { "part_id": "IRF540N", "r_on": 0.044, "r_off": 1e6, "freq": 20000.0, "duty": 0.5 } },
+            { "id": "D1", "type": "IdealDiode", "nodes": ["gnd", "sw"], "params": { "v_f": 0.7, "r_on": 1e-3 } },
+            { "id": "L1", "type": "Inductor", "nodes": ["sw", "vout"], "params": { "l": 470e-6 } },
+            { "id": "C1", "type": "Capacitor", "nodes": ["vout", "gnd"], "params": { "c": 470e-6 } },
+            { "id": "R1", "type": "Resistor", "nodes": ["vout", "gnd"], "params": { "r": 10.0 } },
+            { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} }
+          ],
+          "controls": [],
+          "mcu": [],
+          "layout": { "grid_size": 20, "components": {}, "wires": [], "labels": [] },
+          "probes": ["V(vout)"]
+        }"#;
+        let circuit: CircuitFile = serde_json::from_str(buck_json).unwrap();
+        let res = run_simulation_with_options(&circuit, &RunOptions::default()).unwrap();
+        let lib_dir = default_library_dir();
+        let summary = analyze_thermal(&circuit, &res, lib_dir.as_deref());
+        assert!(summary.total_loss_w > 0.0, "Expected positive loss, got {}", summary.total_loss_w);
+        assert!(summary.efficiency_pct > 50.0 && summary.efficiency_pct < 100.0, "Unexpected eff: {}", summary.efficiency_pct);
+        assert!(summary.devices.iter().any(|d| d.id == "S1" && d.part_id.as_deref() == Some("IRF540N")));
+        assert!(summary.devices.iter().any(|d| d.id == "D1"));
     }
 }

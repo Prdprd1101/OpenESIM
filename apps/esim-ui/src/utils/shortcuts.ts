@@ -14,6 +14,10 @@ export interface ShortcutHandlers {
   onNewTab?: () => void;
   onSave?: () => void;
   onSaveAs?: () => void;
+  onCopy?: () => void;
+  onPaste?: () => void;
+  onSelectAll?: () => void;
+  onReloadFromDisk?: () => void;
 }
 
 export function isInputFocused(target: EventTarget | null): boolean {
@@ -27,6 +31,11 @@ export function attachCanvasShortcuts(handlers: ShortcutHandlers): () => void {
     if (e.key === "F8") {
       e.preventDefault();
       handlers.onRunSim();
+      return;
+    }
+    if (e.key === "F5" && handlers.onReloadFromDisk) {
+      e.preventDefault();
+      handlers.onReloadFromDisk();
       return;
     }
 
@@ -57,6 +66,15 @@ export function attachCanvasShortcuts(handlers: ShortcutHandlers): () => void {
     } else if (ctrl && (key === "n" || code === "KeyN") && handlers.onNewTab) {
       e.preventDefault();
       handlers.onNewTab();
+    } else if (ctrl && (key === "c" || code === "KeyC") && handlers.onCopy) {
+      e.preventDefault();
+      handlers.onCopy();
+    } else if (ctrl && (key === "v" || code === "KeyV") && handlers.onPaste) {
+      e.preventDefault();
+      handlers.onPaste();
+    } else if (ctrl && (key === "a" || code === "KeyA") && handlers.onSelectAll) {
+      e.preventDefault();
+      handlers.onSelectAll();
     } else if (e.key === " ") {
       e.preventDefault();
       handlers.onSpaceChange(true);

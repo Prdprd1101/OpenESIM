@@ -10,9 +10,11 @@
     { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} },
     { "id": "S1", "type": "IdealSwitch", "nodes": ["vin", "sw"], "gate": "gate1", "params": { "r_on": 1e-3, "r_off": 1e6 } },
     { "id": "D1", "type": "IdealDiode", "nodes": ["gnd", "sw"], "params": { "v_f": 0.0, "r_on": 1e-3, "r_off": 1e6 } },
-    { "id": "L1", "type": "Inductor", "nodes": ["sw", "vout"], "params": { "l": 470e-6 } },
+    { "id": "L1", "type": "Inductor", "nodes": ["sw", "l1_out"], "params": { "l": 470e-6 } },
+    { "id": "IP1", "type": "CurrentProbe", "nodes": ["l1_out", "vout"], "params": { "Name": "I(L1)" } },
     { "id": "C1", "type": "Capacitor", "nodes": ["vout", "gnd"], "params": { "c": 470e-6 } },
-    { "id": "R1", "type": "Resistor", "nodes": ["vout", "gnd"], "params": { "r": 10.0 } }
+    { "id": "R1", "type": "Resistor", "nodes": ["vout", "gnd"], "params": { "r": 10.0 } },
+    { "id": "VP1", "type": "VoltageProbe", "nodes": ["vout"], "params": { "Name": "V(vout)" } }
   ],
   "controls": [
     { "id": "Vref", "type": "Constant", "in": [], "out": "ref_v", "params": { "value": 12.0 } },
@@ -29,23 +31,27 @@
       "S1": { "x": 240, "y": 120, "rot": 0, "display": [] },
       "D1": { "x": 340, "y": 200, "rot": 0, "display": [] },
       "L1": { "x": 440, "y": 120, "rot": 0, "display": ["l"] },
-      "C1": { "x": 560, "y": 200, "rot": 0, "display": ["c"] },
-      "R1": { "x": 660, "y": 200, "rot": 0, "display": ["r"] }
+      "IP1": { "x": 520, "y": 120, "rot": 0, "display": ["Name"] },
+      "C1": { "x": 580, "y": 200, "rot": 0, "display": ["c"] },
+      "R1": { "x": 680, "y": 200, "rot": 0, "display": ["r"] },
+      "VP1": { "x": 680, "y": 60, "rot": 0, "display": ["Name"] }
     },
     "wires": [
       { "id": "w1", "node": "vin", "points": [[120, 160], [120, 120], [200, 120]] },
       { "id": "w2", "node": "sw", "points": [[280, 120], [400, 120]] },
       { "id": "w3", "node": "sw", "points": [[340, 120], [340, 160]] },
-      { "id": "w4", "node": "vout", "points": [[480, 120], [660, 120], [660, 160]] },
-      { "id": "w5", "node": "vout", "points": [[560, 120], [560, 160]] },
-      { "id": "w6", "node": "gnd", "points": [[120, 240], [120, 280], [660, 280], [660, 240]] },
+      { "id": "w4a", "node": "l1_out", "points": [[480, 120], [500, 120]] },
+      { "id": "w4b", "node": "vout", "points": [[540, 120], [680, 120], [680, 160]] },
+      { "id": "w5", "node": "vout", "points": [[580, 120], [580, 160]] },
+      { "id": "w_vp1", "node": "vout", "points": [[680, 80], [680, 120]] },
+      { "id": "w6", "node": "gnd", "points": [[120, 240], [120, 280], [680, 280], [680, 240]] },
       { "id": "w7", "node": "gnd", "points": [[340, 240], [340, 280]] },
-      { "id": "w8", "node": "gnd", "points": [[560, 240], [560, 280]] }
+      { "id": "w8", "node": "gnd", "points": [[580, 240], [580, 280]] }
     ],
     "labels": [
       { "id": "lb_vin", "node": "vin", "x": 160, "y": 120, "rot": 0 },
       { "id": "lb_sw", "node": "sw", "x": 340, "y": 120, "rot": 0 },
-      { "id": "lb_vout", "node": "vout", "x": 600, "y": 120, "rot": 0 }
+      { "id": "lb_vout", "node": "vout", "x": 620, "y": 120, "rot": 0 }
     ]
   },
   "probes": ["V(vout)", "I(L1)"]

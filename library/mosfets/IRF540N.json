@@ -1,0 +1,25 @@
+{
+  "part_id": "IRF540N",
+  "category": "MOSFET",
+  "manufacturer": "Infineon",
+  "description": "100V 33A N-Channel Power MOSFET (TO-220)",
+  "component_type": "MOSFET",
+  "params": {
+    "r_on": 0.044,
+    "r_off": 1e6,
+    "v_ds_max": 100,
+    "i_d_max": 33,
+    "v_gs_th": 3.0,
+    "q_g_nc": 71
+  },
+  "thermal": {
+    "e_on_mj": 0.35,
+    "e_off_mj": 0.25,
+    "v_ref": 50.0,
+    "i_ref": 10.0,
+    "r_th_jc": 1.15,
+    "r_th_ca": 15.0,
+    "t_amb": 25.0,
+    "t_j_max": 175.0
+  }
+}

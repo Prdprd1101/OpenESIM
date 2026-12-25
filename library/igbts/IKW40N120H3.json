@@ -1,0 +1,24 @@
+{
+  "part_id": "IKW40N120H3",
+  "category": "IGBT",
+  "manufacturer": "Infineon",
+  "description": "1200V 40A High-Speed TRENCHSTOP IGBT with Anti-Parallel Diode",
+  "component_type": "IGBT",
+  "params": {
+    "r_on": 0.035,
+    "r_off": 1e7,
+    "v_ce_max": 1200,
+    "i_c_max": 40,
+    "v_ce_sat": 2.05
+  },
+  "thermal": {
+    "e_on_mj": 2.6,
+    "e_off_mj": 1.3,
+    "v_ref": 600.0,
+    "i_ref": 40.0,
+    "r_th_jc": 0.43,
+    "r_th_ca": 8.0,
+    "t_amb": 25.0,
+    "t_j_max": 175.0
+  }
+}

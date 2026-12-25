@@ -4,6 +4,7 @@ import type { SimviewScreen } from "./simview_store";
 interface CurvesDialogProps {
   screens: SimviewScreen[];
   allSignals: string[];
+  initialScreenId?: string;
   onSetScreenSignals: (screenId: string, signals: string[]) => void;
   onAddScreen: () => void;
   onRemoveScreen: (screenId: string) => void;
@@ -13,40 +14,87 @@ interface CurvesDialogProps {
 export const CurvesDialog: React.FC<CurvesDialogProps> = ({
   screens,
   allSignals,
+  initialScreenId,
   onSetScreenSignals,
   onAddScreen,
   onRemoveScreen,
   onClose,
 }) => {
-  const [activeScreenId, setActiveScreenId] = useState<string>(screens[0]?.id ?? "");
-  const [selAvail, setSelAvail] = useState<string | null>(null);
-  const [selDisp, setSelDisp] = useState<string | null>(null);
+  const [activeScreenId, setActiveScreenId] = useState<string>(
+    initialScreenId && screens.some((s) => s.id === initialScreenId)
+      ? initialScreenId
+      : screens[0]?.id ?? "",
+  );
+  const [selAvail, setSelAvail] = useState<Set<string>>(() => new Set());
+  const [selDisp, setSelDisp] = useState<Set<string>>(() => new Set());
 
   const activeScreen = screens.find((s) => s.id === activeScreenId) ?? screens[0];
   const currentSignals = activeScreen?.signals ?? [];
   const availSignals = allSignals.filter((s) => !currentSignals.includes(s));
 
+  const toggleAvail = (v: string) => {
+    setSelAvail((prev) => {
+      const next = new Set(prev);
+      if (next.has(v)) next.delete(v);
+      else next.add(v);
+      return next;
+    });
+  };
+
+  const toggleDisp = (v: string) => {
+    setSelDisp((prev) => {
+      const next = new Set(prev);
+      if (next.has(v)) next.delete(v);
+      else next.add(v);
+      return next;
+    });
+  };
+
   const handleAdd = () => {
-    if (!activeScreen || !selAvail) return;
-    if (!currentSignals.includes(selAvail)) {
-      onSetScreenSignals(activeScreen.id, [...currentSignals, selAvail]);
+    if (!activeScreen || selAvail.size === 0) return;
+    const toAdd = availSignals.filter((s) => selAvail.has(s) && !currentSignals.includes(s));
+    if (toAdd.length > 0) {
+      onSetScreenSignals(activeScreen.id, [...currentSignals, ...toAdd]);
     }
-    setSelAvail(null);
+    setSelAvail(new Set());
   };
 
   const handleRemove = () => {
-    if (!activeScreen || !selDisp) return;
+    if (!activeScreen || selDisp.size === 0) return;
     onSetScreenSignals(
       activeScreen.id,
-      currentSignals.filter((s) => s !== selDisp),
+      currentSignals.filter((s) => !selDisp.has(s)),
     );
-    setSelDisp(null);
+    setSelDisp(new Set());
+  };
+
+  const handleQuickAddOne = (sig: string) => {
+    if (!activeScreen || currentSignals.includes(sig)) return;
+    onSetScreenSignals(activeScreen.id, [...currentSignals, sig]);
+    setSelAvail((prev) => {
+      const next = new Set(prev);
+      next.delete(sig);
+      return next;
+    });
+  };
+
+  const handleQuickRemoveOne = (sig: string) => {
+    if (!activeScreen) return;
+    onSetScreenSignals(
+      activeScreen.id,
+      currentSignals.filter((s) => s !== sig),
+    );
+    setSelDisp((prev) => {
+      const next = new Set(prev);
+      next.delete(sig);
+      return next;
+    });
   };
 
   return (
     <div id="curves-dialog" className="cad-dialog open" onMouseDown={(e) => e.stopPropagation()}>
       <div className="dlg-titlebar">
-        <span>SIMVIEW — Add/Delete Curves (Multi-Screen)</span>
+        <span>SIMVIEW — Add/Delete Curves (Multi-Select / Double-Click)</span>
         <span className="dlg-close" onClick={onClose}>
           ×
         </span>
@@ -61,8 +109,8 @@ export const CurvesDialog: React.FC<CurvesDialogProps> = ({
                 className={`sv-btn ${activeScreen?.id === scr.id ? "active" : ""}`}
                 onClick={() => {
                   setActiveScreenId(scr.id);
-                  setSelAvail(null);
-                  setSelDisp(null);
+                  setSelAvail(new Set());
+                  setSelDisp(new Set());
                 }}
               >
                 Screen {idx + 1} ({scr.signals.length})
@@ -92,14 +140,16 @@ export const CurvesDialog: React.FC<CurvesDialogProps> = ({
         <div className="curves-grid">
           <div>
             <div style={{ fontSize: "11px", fontWeight: 600, marginBottom: "3px" }}>
-              Variables Available:
+              Variables Available ({selAvail.size} sel):
             </div>
             <div className="curves-list">
               {availSignals.map((v) => (
                 <div
                   key={v}
-                  className={`curve-opt ${selAvail === v ? "sel" : ""}`}
-                  onClick={() => setSelAvail(v)}
+                  className={`curve-opt ${selAvail.has(v) ? "sel" : ""}`}
+                  onClick={() => toggleAvail(v)}
+                  onDoubleClick={() => handleQuickAddOne(v)}
+                  title="Click to multi-select, Double-Click to add"
                 >
                   {v}
                 </div>
@@ -107,29 +157,34 @@ export const CurvesDialog: React.FC<CurvesDialogProps> = ({
             </div>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <button type="button" className="cad-btn" onClick={handleAdd}>
+            <button type="button" className="cad-btn" onClick={handleAdd} disabled={selAvail.size === 0}>
               Add &gt;&gt;
             </button>
-            <button type="button" className="cad-btn" onClick={handleRemove}>
+            <button type="button" className="cad-btn" onClick={handleRemove} disabled={selDisp.size === 0}>
               &lt;&lt; Del
             </button>
           </div>
           <div>
             <div style={{ fontSize: "11px", fontWeight: 600, marginBottom: "3px" }}>
-              Curves in Screen:
+              Curves in Screen ({selDisp.size} sel):
             </div>
             <div className="curves-list">
               {currentSignals.map((v) => (
                 <div
                   key={v}
-                  className={`curve-opt ${selDisp === v ? "sel" : ""}`}
-                  onClick={() => setSelDisp(v)}
+                  className={`curve-opt ${selDisp.has(v) ? "sel" : ""}`}
+                  onClick={() => toggleDisp(v)}
+                  onDoubleClick={() => handleQuickRemoveOne(v)}
+                  title="Click to multi-select, Double-Click to remove"
                 >
                   {v}
                 </div>
               ))}
             </div>
           </div>
+        </div>
+        <div style={{ fontSize: "10px", color: "var(--ui-text-muted)" }}>
+          Tip: Click multiple variables to select, or Double-Click any variable to Add / Remove immediately.
         </div>
       </div>
       <div className="dlg-footer">

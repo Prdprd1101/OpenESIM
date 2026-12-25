@@ -1,4 +1,5 @@
-import type { CircuitFile, ComponentLayout, ElectricalComponent } from "../types/schema";
+import type { CircuitFile, ComponentLayout, ElectricalComponent, LayoutAnnotation } from "../types/schema";
+import { getMcuBoxGeometry } from "../symbols/iec_symbols";
 import { getComponentWorldPins } from "./grid";
 
 export interface ViewportTransform {
@@ -126,7 +127,7 @@ export function getNetLabelWorldRect(
   comp: ElectricalComponent,
   layout: ComponentLayout,
 ): { minX: number; minY: number; maxX: number; maxY: number; tagW: number } {
-  const tagW = getNetLabelTagWidth(String(comp.params.Net ?? "NET"));
+  const tagW = getNetLabelTagWidth(String(comp.params.Net ?? ""));
   const rad = (layout.rot * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -182,6 +183,18 @@ export function getComponentLabelBox(
   } else if (comp.type === "DiffVoltageProbe") {
     baseLx = 0;
     baseLy = -16;
+    anchor = "center";
+  } else if (
+    comp.type === "PMSM" ||
+    comp.type === "InductionMotor" ||
+    comp.type === "BLDC" ||
+    comp.type === "Transformer" ||
+    comp.type === "PLL" ||
+    comp.type === "ClarkePark" ||
+    comp.type === "InvPark"
+  ) {
+    baseLx = 0;
+    baseLy = -32;
     anchor = "center";
   } else if (comp.type === "PWMGate" || comp.type === "SineSource") {
     baseLx = 0;
@@ -244,7 +257,8 @@ export function hitTestPin(
     const comp = circuit.electrical[i];
     const layout = circuit.layout.components[comp.id];
     if (!layout) continue;
-    const pins = getComponentWorldPins(comp.type, layout);
+    const matchingMcu = comp.type === "MCU" ? circuit.mcu?.find((m) => m.id === comp.id) : undefined;
+    const pins = getComponentWorldPins(comp.type, layout, matchingMcu);
     for (let pIdx = 0; pIdx < pins.length; pIdx++) {
       const [px, py] = pins[pIdx];
       if (Math.hypot(wx - px, wy - py) <= tolerance) {
@@ -285,6 +299,14 @@ export function hitTestComponent(
     if (comp.type === "NetLabel") {
       const box = getNetLabelWorldRect(comp, layout);
       if (wx >= box.minX - 2 && wx <= box.maxX + 2 && wy >= box.minY - 2 && wy <= box.maxY + 2) {
+        return comp.id;
+      }
+      continue;
+    }
+    if (comp.type === "MCU") {
+      const mcu = circuit.mcu?.find((m) => m.id === comp.id);
+      const geom = getMcuBoxGeometry(mcu);
+      if (Math.abs(wx - layout.x) <= geom.halfW + 6 && Math.abs(wy - layout.y) <= geom.halfH + 6) {
         return comp.id;
       }
       continue;
@@ -362,11 +384,72 @@ function orthoSegmentIntersectsRect(
   return segMaxX >= minX && segMinX <= maxX && segMaxY >= minY && segMinY <= maxY;
 }
 
+export function getAnnotationBounds(ann: LayoutAnnotation): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  if (ann.kind === "text") {
+    const fs = ann.fontSize ?? 13;
+    const text = ann.text ?? "Note";
+    const lines = text.split("\n");
+    const maxLen = Math.max(4, ...lines.map((l) => l.length));
+    const w = Math.ceil(maxLen * fs * 0.62) + 8;
+    const h = Math.ceil(lines.length * fs * 1.3) + 6;
+    return { minX: ann.x - 4, minY: ann.y - 3, maxX: ann.x + w, maxY: ann.y + h };
+  }
+  const x2 = ann.x2 ?? ann.x + 80;
+  const y2 = ann.y2 ?? ann.y + 40;
+  return {
+    minX: Math.min(ann.x, x2),
+    minY: Math.min(ann.y, y2),
+    maxX: Math.max(ann.x, x2),
+    maxY: Math.max(ann.y, y2),
+  };
+}
+
+export function hitTestAnnotation(
+  wx: number,
+  wy: number,
+  circuit: CircuitFile,
+  tolerance = 6,
+): string | null {
+  const list = circuit.layout.annotations ?? [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const ann = list[i];
+    if (ann.kind === "line") {
+      const x2 = ann.x2 ?? ann.x;
+      const y2 = ann.y2 ?? ann.y;
+      if (distToSegment(wx, wy, ann.x, ann.y, x2, y2) <= tolerance) {
+        return ann.id;
+      }
+      continue;
+    }
+    const b = getAnnotationBounds(ann);
+    if (ann.kind === "text") {
+      if (wx >= b.minX && wx <= b.maxX && wy >= b.minY && wy <= b.maxY) {
+        return ann.id;
+      }
+      continue;
+    }
+    // Rect frame: hit border edge or inside
+    const onLeft = Math.abs(wx - b.minX) <= tolerance && wy >= b.minY - tolerance && wy <= b.maxY + tolerance;
+    const onRight = Math.abs(wx - b.maxX) <= tolerance && wy >= b.minY - tolerance && wy <= b.maxY + tolerance;
+    const onTop = Math.abs(wy - b.minY) <= tolerance && wx >= b.minX - tolerance && wx <= b.maxX + tolerance;
+    const onBot = Math.abs(wy - b.maxY) <= tolerance && wx >= b.minX - tolerance && wx <= b.maxX + tolerance;
+    if (onLeft || onRight || onTop || onBot) {
+      return ann.id;
+    }
+  }
+  return null;
+}
+
 export function hitTestBox(
   rect: WorldRect,
   circuit: CircuitFile,
   mode: BoxSelectMode = rect.x2 >= rect.x1 ? "crossing" : "window",
-): { compIds: string[]; wireIds: string[] } {
+): { compIds: string[]; wireIds: string[]; annotationIds: string[] } {
   const minX = Math.min(rect.x1, rect.x2);
   const maxX = Math.max(rect.x1, rect.x2);
   const minY = Math.min(rect.y1, rect.y2);
@@ -430,5 +513,17 @@ export function hitTestBox(
     }
   }
 
-  return { compIds, wireIds };
+  const annotationIds: string[] = [];
+  for (const ann of circuit.layout.annotations ?? []) {
+    const b = getAnnotationBounds(ann);
+    if (mode === "crossing") {
+      if (b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY) {
+        annotationIds.push(ann.id);
+      }
+    } else if (b.minX >= minX && b.maxX <= maxX && b.minY >= minY && b.maxY <= maxY) {
+      annotationIds.push(ann.id);
+    }
+  }
+
+  return { compIds, wireIds, annotationIds };
 }

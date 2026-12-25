@@ -1,4 +1,5 @@
 use crate::controls::{strip_signal_sign, ControlGraph, ControlGraphError};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::mcu::parse_pin_name;
 use crate::schema::{is_diff_voltage_probe_type, CircuitFile, ElectricalComponent};
 use serde::{Deserialize, Serialize};
@@ -189,6 +190,33 @@ pub fn lint_circuit_with_base_dir(
         if !ctrl.out.trim().is_empty() {
             driven_gate_signals.insert(ctrl.out.trim().to_string());
         }
+        match ctrl.block_type.as_str() {
+            "PLL" => {
+                driven_gate_signals.insert(format!("{}.freq_hz", ctrl.id));
+                driven_gate_signals.insert(format!("{}.vd", ctrl.id));
+                driven_gate_signals.insert(format!("{}.vq", ctrl.id));
+            }
+            "ClarkePark" => {
+                driven_gate_signals.insert(format!("{}.d", ctrl.id));
+                driven_gate_signals.insert(format!("{}.q", ctrl.id));
+                driven_gate_signals.insert(format!("{}.zero", ctrl.id));
+                if let Some(q_alias) = ctrl.param_str(&["out_q", "q_out"]) {
+                    driven_gate_signals.insert(q_alias.trim().to_string());
+                }
+            }
+            "InvPark" => {
+                driven_gate_signals.insert(format!("{}.a", ctrl.id));
+                driven_gate_signals.insert(format!("{}.b", ctrl.id));
+                driven_gate_signals.insert(format!("{}.c", ctrl.id));
+                if let Some(b_alias) = ctrl.param_str(&["out_b", "b_out"]) {
+                    driven_gate_signals.insert(b_alias.trim().to_string());
+                }
+                if let Some(c_alias) = ctrl.param_str(&["out_c", "c_out"]) {
+                    driven_gate_signals.insert(c_alias.trim().to_string());
+                }
+            }
+            _ => {}
+        }
     }
     for mcu in &canonical.mcu {
         for sig in mcu.pins.values() {
@@ -262,6 +290,82 @@ pub fn lint_circuit_with_base_dir(
                     ));
                 }
             }
+            "ACSource" => {
+                if let Some(freq) = comp.param_f64(&["freq", "Freq", "f"]) {
+                    if !freq.is_finite() || freq < 0.0 {
+                        diagnostics.push(LintDiagnostic {
+                            code: "INVALID_PARAM".to_string(),
+                            severity: "error".to_string(),
+                            message: format!(
+                                "ACSource '{}' has invalid freq ({}): must be >= 0.",
+                                comp.id, freq
+                            ),
+                            target_type: "component".to_string(),
+                            target_id: Some(comp.id.clone()),
+                            node: None,
+                            line: None,
+                        });
+                    }
+                }
+                if comp.nodes.len() >= 2 {
+                    voltage_sources.push((
+                        comp.id.as_str(),
+                        comp.nodes[0].as_str(),
+                        comp.nodes[1].as_str(),
+                    ));
+                }
+            }
+            "CurrentProbe" => {
+                if comp.nodes.len() >= 2 {
+                    voltage_sources.push((
+                        comp.id.as_str(),
+                        comp.nodes[0].as_str(),
+                        comp.nodes[1].as_str(),
+                    ));
+                }
+            }
+            "PulseVoltageSource" => {
+                let duty = comp.param_f64(&["duty", "Duty"]).unwrap_or(0.5);
+                if !duty.is_finite() || !(0.0..=1.0).contains(&duty) {
+                    diagnostics.push(LintDiagnostic {
+                        code: "INVALID_PARAM".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "PulseVoltageSource '{}' has invalid duty ({}): must be in [0, 1].",
+                            comp.id, duty
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                }
+                if let Some(freq) = comp.param_f64(&["freq", "Freq"]) {
+                    if !freq.is_finite() || freq < 0.0 {
+                        diagnostics.push(LintDiagnostic {
+                            code: "INVALID_PARAM".to_string(),
+                            severity: "error".to_string(),
+                            message: format!(
+                                "PulseVoltageSource '{}' has invalid freq ({}): must be >= 0.",
+                                comp.id, freq
+                            ),
+                            target_type: "component".to_string(),
+                            target_id: Some(comp.id.clone()),
+                            node: None,
+                            line: None,
+                        });
+                    } else if duty > 0.0 && duty < 1.0 && freq > f_sw_max {
+                        f_sw_max = freq;
+                    }
+                }
+                if comp.nodes.len() >= 2 {
+                    voltage_sources.push((
+                        comp.id.as_str(),
+                        comp.nodes[0].as_str(),
+                        comp.nodes[1].as_str(),
+                    ));
+                }
+            }
             "IdealSwitch" => {
                 if comp.params.contains_key("r_on") {
                     check_positive_param(&mut diagnostics, comp, &["r_on", "Ron"]);
@@ -303,6 +407,7 @@ pub fn lint_circuit_with_base_dir(
                     }
                 }
                 let has_duty = duty.is_finite() && duty > 0.0;
+                let has_elec_gate = comp.nodes.len() >= 3;
                 let gate_is_driven = comp
                     .gate
                     .as_deref()
@@ -310,7 +415,7 @@ pub fn lint_circuit_with_base_dir(
                     .filter(|s| !s.is_empty())
                     .map(|g| driven_gate_signals.contains(g))
                     .unwrap_or(false);
-                if !has_duty && !gate_is_driven {
+                if !has_duty && !has_elec_gate && !gate_is_driven {
                     diagnostics.push(LintDiagnostic {
                         code: "UNDRIVEN_SWITCH_GATE".to_string(),
                         severity: "warning".to_string(),
@@ -338,39 +443,155 @@ pub fn lint_circuit_with_base_dir(
         }
     }
 
-    // 3.3 Differential Voltage Probe validation (must have 2 non-empty node connections)
-    // Checked on unstripped `circuit.electrical` because `canonical` removes UI-only probes
-    // so they never trigger false `FLOATING_NODE` errors.
+    // 3.3 Probe validation:
+    // - Floating probe check (`FLOATING_PROBE`) when a VoltageProbe / DiffVoltageProbe pin
+    //   is not connected to any real electrical node, ground, control signal, or MCU signal
+    // - Differential Voltage Probe must have 2 non-empty node connections (`INVALID_PROBE`)
+    // - Duplicate probe display names across VoltageProbe / DiffVoltageProbe / CurrentProbe (`DUPLICATE_PROBE_NAME`)
+    let mut connected_probe_nets: HashSet<String> = HashSet::new();
+    for comp in &canonical.electrical {
+        for n in &comp.nodes {
+            let nt = n.trim();
+            if !nt.is_empty() {
+                connected_probe_nets.insert(nt.to_string());
+            }
+        }
+    }
+    for sig in &driven_gate_signals {
+        connected_probe_nets.insert(sig.clone());
+    }
+
+    let mut seen_probe_names: HashMap<String, String> = HashMap::new();
     for comp in &circuit.electrical {
-        if is_diff_voltage_probe_type(&comp.comp_type) {
-            let pos_ok = comp
-                .nodes
-                .first()
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            let neg_ok = comp
-                .nodes
-                .get(1)
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            if !pos_ok || !neg_ok {
-                diagnostics.push(LintDiagnostic {
-                    code: "INVALID_PROBE".to_string(),
-                    severity: "warning".to_string(),
-                    message: format!(
-                        "DiffVoltageProbe '{}' must have 2 connected nodes (+ and -) to measure differential voltage.",
-                        comp.id
-                    ),
-                    target_type: "component".to_string(),
-                    target_id: Some(comp.id.clone()),
-                    node: None,
-                    line: None,
-                });
+        let probe_label = match comp.comp_type.as_str() {
+            "VoltageProbe" => {
+                let node = comp.nodes.first().map(|s| s.trim()).unwrap_or("");
+                if node.is_empty()
+                    || (!is_ground_node(node) && !connected_probe_nets.contains(node))
+                {
+                    diagnostics.push(LintDiagnostic {
+                        code: "FLOATING_PROBE".to_string(),
+                        severity: "error".to_string(),
+                        message: format!(
+                            "VoltageProbe '{}' ('{}') is not connected to any circuit node.",
+                            comp.id, node
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: if node.is_empty() {
+                            None
+                        } else {
+                            Some(node.to_string())
+                        },
+                        line: None,
+                    });
+                }
+                Some(
+                    comp.param_str(&["Name", "name", "Label", "label"])
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("V({})", node)),
+                )
+            }
+            "CurrentProbe" => Some(
+                comp.param_str(&["Name", "name", "Label", "label"])
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| format!("I({})", comp.id)),
+            ),
+            t if is_diff_voltage_probe_type(t) => {
+                let pos = comp.nodes.first().map(|s| s.trim()).unwrap_or("");
+                let neg = comp.nodes.get(1).map(|s| s.trim()).unwrap_or("");
+                let pos_ok = !pos.is_empty();
+                let neg_ok = !neg.is_empty();
+                if !pos_ok || !neg_ok {
+                    diagnostics.push(LintDiagnostic {
+                        code: "INVALID_PROBE".to_string(),
+                        severity: "warning".to_string(),
+                        message: format!(
+                            "DiffVoltageProbe '{}' must have 2 connected nodes (+ and -) to measure differential voltage.",
+                            comp.id
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                }
+                for (pin_lbl, net) in [("+", pos), ("-", neg)] {
+                    if !net.is_empty()
+                        && !is_ground_node(net)
+                        && !connected_probe_nets.contains(net)
+                    {
+                        diagnostics.push(LintDiagnostic {
+                            code: "FLOATING_PROBE".to_string(),
+                            severity: "error".to_string(),
+                            message: format!(
+                                "DiffVoltageProbe '{}' pin '{}' ('{}') is not connected to any circuit node.",
+                                comp.id, pin_lbl, net
+                            ),
+                            target_type: "component".to_string(),
+                            target_id: Some(comp.id.clone()),
+                            node: Some(net.to_string()),
+                            line: None,
+                        });
+                    }
+                }
+                Some(
+                    comp.param_str(&["Name", "name", "Label", "label"])
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("V({},{})", pos, neg)),
+                )
+            }
+            _ => None,
+        };
+
+        if let Some(label) = probe_label {
+            if !label.is_empty() {
+                if let Some(first_id) = seen_probe_names.get(&label) {
+                    diagnostics.push(LintDiagnostic {
+                        code: "DUPLICATE_PROBE_NAME".to_string(),
+                        severity: "warning".to_string(),
+                        message: format!(
+                            "Probe '{}' uses duplicate name '{}' (already used by '{}'). Rename one probe so both traces appear in SIMVIEW.",
+                            comp.id, label, first_id
+                        ),
+                        target_type: "component".to_string(),
+                        target_id: Some(comp.id.clone()),
+                        node: None,
+                        line: None,
+                    });
+                } else {
+                    seen_probe_names.insert(label, comp.id.clone());
+                }
             }
         }
     }
 
     // 3.4 MCU blocks validation (board, firmware/code presence, pin names)
+    #[cfg(target_arch = "wasm32")]
+    let _ = base_dir;
+    #[cfg(target_arch = "wasm32")]
+    for mcu in &canonical.mcu {
+        diagnostics.push(LintDiagnostic {
+            code: "MCU_DESKTOP_REQUIRED".to_string(),
+            severity: "error".to_string(),
+            message: format!(
+                "MCU '{}' requires Desktop Native app (MCU C/C++ compilation is unavailable in WebAssembly).",
+                mcu.id
+            ),
+            target_type: "mcu".to_string(),
+            target_id: Some(mcu.id.clone()),
+            node: None,
+            line: None,
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     for mcu in &canonical.mcu {
         let board_lc = mcu.board.trim().to_ascii_lowercase();
         if !board_lc.starts_with("arduino") && !board_lc.starts_with("stm32") {
@@ -469,6 +690,24 @@ pub fn lint_circuit_with_base_dir(
             if comp.comp_type != "Ground" {
                 known_signals.insert(format!("{}.i", comp.id));
             }
+            match comp.comp_type.as_str() {
+                "PMSM" => {
+                    for s in ["ia", "ib", "ic", "id", "iq", "omega_m", "rpm", "theta_e", "torque_e"] {
+                        known_signals.insert(format!("{}.{}", comp.id, s));
+                    }
+                }
+                "InductionMotor" | "BLDC" => {
+                    for s in ["ia", "ib", "ic", "omega_m", "rpm", "theta_e", "torque_e"] {
+                        known_signals.insert(format!("{}.{}", comp.id, s));
+                    }
+                }
+                "Transformer" => {
+                    for s in ["ip", "is", "i_mag"] {
+                        known_signals.insert(format!("{}.{}", comp.id, s));
+                    }
+                }
+                _ => {}
+            }
         }
         for comp in &circuit.electrical {
             if is_diff_voltage_probe_type(&comp.comp_type) {
@@ -477,6 +716,33 @@ pub fn lint_circuit_with_base_dir(
         }
         for ctrl in &canonical.controls {
             known_signals.insert(ctrl.out.clone());
+            match ctrl.block_type.as_str() {
+                "PLL" => {
+                    for s in ["freq_hz", "vd", "vq"] {
+                        known_signals.insert(format!("{}.{}", ctrl.id, s));
+                    }
+                }
+                "ClarkePark" => {
+                    for s in ["d", "q", "zero"] {
+                        known_signals.insert(format!("{}.{}", ctrl.id, s));
+                    }
+                    if let Some(q_alias) = ctrl.param_str(&["out_q", "q_out"]) {
+                        known_signals.insert(q_alias.trim().to_string());
+                    }
+                }
+                "InvPark" => {
+                    for s in ["a", "b", "c"] {
+                        known_signals.insert(format!("{}.{}", ctrl.id, s));
+                    }
+                    if let Some(b_alias) = ctrl.param_str(&["out_b", "b_out"]) {
+                        known_signals.insert(b_alias.trim().to_string());
+                    }
+                    if let Some(c_alias) = ctrl.param_str(&["out_c", "c_out"]) {
+                        known_signals.insert(c_alias.trim().to_string());
+                    }
+                }
+                _ => {}
+            }
             if ctrl.block_type == "PWM" {
                 if let Some(freq) = ctrl.param_f64(&["freq", "Freq", "f_sw"]) {
                     if freq.is_finite() && freq > f_sw_max {
@@ -518,6 +784,17 @@ pub fn lint_circuit_with_base_dir(
                         ),
                         target_type: "component".to_string(),
                         target_id: involved_ids.first().cloned(),
+                        node: None,
+                        line: None,
+                    });
+                }
+                ControlGraphError::InvalidExpression { id, reason } => {
+                    diagnostics.push(LintDiagnostic {
+                        code: "INVALID_PARAM".to_string(),
+                        severity: "error".to_string(),
+                        message: format!("CustomBlock '{}' has invalid expression: {}", id, reason),
+                        target_type: "component".to_string(),
+                        target_id: Some(id),
                         node: None,
                         line: None,
                     });
@@ -648,13 +925,25 @@ fn numeric_param_keys_for_electrical(comp_type: &str) -> &'static [&'static str]
         "Inductor" => &["l", "L", "i_init", "I_init"],
         "Capacitor" => &["c", "C", "v_init", "V_init"],
         "DCSource" => &["v", "V"],
+        "ACSource" | "ACVoltageSource" => &[
+            "v_amp", "V_amp", "amp", "Amp", "v_peak", "v_rms", "V_rms", "vrms", "v", "V", "freq",
+            "Freq", "f", "phase_deg", "phase", "Phase", "offset", "v_dc", "dc", "DC",
+        ],
+        "PulseVoltageSource" => &[
+            "v_low", "V_low", "vlow", "v_high", "V_high", "vhigh", "freq", "Freq", "duty", "Duty",
+            "phase", "Phase",
+        ],
         "IdealSwitch" | "MOSFET" | "IGBT" => &[
             "r_on", "Ron", "ron", "r_off", "Roff", "roff", "freq", "Freq", "duty", "Duty", "phase",
-            "Phase",
+            "Phase", "v_th", "Vth", "vth", "v_gs_th",
         ],
         "IdealDiode" => &["r_on", "Ron", "ron", "r_off", "Roff", "roff", "v_f", "Vf", "vf"],
         "PWMGate" => &["Freq", "freq", "Duty", "duty", "Phase", "phase"],
         "SimControl" => &["dt", "dt_max", "DT", "T_total", "t_total", "t_stop", "T_stop"],
+        "PMSM" => &["rs", "Rs", "ld", "Ld", "lq", "Lq", "psi_f", "p", "P", "j", "J", "b", "B", "t_load", "T_load"],
+        "InductionMotor" | "IM" => &["rs", "Rs", "rr", "Rr", "ls", "Ls", "lr", "Lr", "lm", "Lm", "p", "P", "j", "J", "b", "B", "t_load", "T_load"],
+        "BLDC" => &["rs", "Rs", "ls", "Ls", "ke", "Ke", "kt", "Kt", "p", "P", "j", "J", "b", "B", "t_load", "T_load"],
+        "Transformer" => &["n", "N", "ratio", "lm", "Lm", "r_pri", "r_sec"],
         _ => &[],
     }
 }
@@ -1283,5 +1572,153 @@ mod tests {
             "Switch with duty > 0 must not trigger UNDRIVEN_SWITCH_GATE, got: {:?}",
             r_duty.diagnostics
         );
+    }
+
+    #[test]
+    fn test_duplicate_probe_name_warning() {
+        let c = base_circuit(vec![
+            ElectricalComponent {
+                id: "V1".into(),
+                comp_type: "DCSource".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("v".into(), ParamValue::from(12.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "R1".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["vin".into(), "gnd".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "VP1".into(),
+                comp_type: "VoltageProbe".into(),
+                nodes: vec!["vin".into()],
+                gate: None,
+                params: [("Name".into(), ParamValue::from("V1"))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "VP2".into(),
+                comp_type: "VoltageProbe".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: [("Name".into(), ParamValue::from("V1"))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "GND1".into(),
+                comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()],
+                gate: None,
+                params: BTreeMap::new(),
+            },
+        ]);
+        let res = lint_circuit_result(&c);
+        assert!(res.valid, "DUPLICATE_PROBE_NAME is a warning");
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "DUPLICATE_PROBE_NAME" && d.target_id.as_deref() == Some("VP2")),
+            "Expected DUPLICATE_PROBE_NAME warning for VP2, got: {:?}",
+            res.diagnostics
+        );
+    }
+
+    #[test]
+    fn test_floating_diff_voltage_probe_detected() {
+        let make_base = |probe: ElectricalComponent| {
+            base_circuit(vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vin".into(), "vout".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "R2".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vout".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(10.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+                probe,
+            ])
+        };
+
+        // 1. Both pins floating (`net_1`, `net_2`) -> 2 FLOATING_PROBE errors
+        let c_both = make_base(ElectricalComponent {
+            id: "Vdiff1".into(),
+            comp_type: "DiffVoltageProbe".into(),
+            nodes: vec!["net_1".into(), "net_2".into()],
+            gate: None,
+            params: [("Name".into(), ParamValue::from("Vdiff1"))].into_iter().collect(),
+        });
+        let r_both = lint_circuit_result(&c_both);
+        assert!(!r_both.valid);
+        let fp_both: Vec<_> = r_both
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "FLOATING_PROBE" && d.severity == "error")
+            .collect();
+        assert_eq!(fp_both.len(), 2, "Expected 2 FLOATING_PROBE errors, got {:?}", r_both.diagnostics);
+
+        // 2. One pin connected (`vout`), one pin floating (`net_2`) -> 1 FLOATING_PROBE error
+        let c_one = make_base(ElectricalComponent {
+            id: "Vdiff2".into(),
+            comp_type: "DiffVoltageProbe".into(),
+            nodes: vec!["vout".into(), "net_2".into()],
+            gate: None,
+            params: [("Name".into(), ParamValue::from("Vdiff2"))].into_iter().collect(),
+        });
+        let r_one = lint_circuit_result(&c_one);
+        assert!(!r_one.valid);
+        assert!(r_one.diagnostics.iter().any(|d| {
+            d.code == "FLOATING_PROBE"
+                && d.severity == "error"
+                && d.target_id.as_deref() == Some("Vdiff2")
+                && d.node.as_deref() == Some("net_2")
+        }));
+
+        // 3. Connected DiffVoltageProbe (`vin`, `vout`) -> clean (0 errors)
+        let c_ok = make_base(ElectricalComponent {
+            id: "Vdiff3".into(),
+            comp_type: "DiffVoltageProbe".into(),
+            nodes: vec!["vin".into(), "vout".into()],
+            gate: None,
+            params: [("Name".into(), ParamValue::from("V(R1)"))].into_iter().collect(),
+        });
+        let r_ok = lint_circuit_result(&c_ok);
+        assert!(r_ok.valid && r_ok.diagnostics.is_empty(), "{:?}", r_ok.diagnostics);
+
+        // 4. Floating VoltageProbe (`net_99`) -> 1 FLOATING_PROBE error
+        let c_vp = make_base(ElectricalComponent {
+            id: "VP_float".into(),
+            comp_type: "VoltageProbe".into(),
+            nodes: vec!["net_99".into()],
+            gate: None,
+            params: [("Name".into(), ParamValue::from("V_float"))].into_iter().collect(),
+        });
+        let r_vp = lint_circuit_result(&c_vp);
+        assert!(!r_vp.valid);
+        assert!(r_vp.diagnostics.iter().any(|d| {
+            d.code == "FLOATING_PROBE"
+                && d.target_id.as_deref() == Some("VP_float")
+                && d.node.as_deref() == Some("net_99")
+        }));
     }
 }

@@ -2,7 +2,10 @@
 
 pub mod result_file;
 
-pub use result_file::{load_esim_res, save_esim_res, ResultIoError, ResultMetadata};
+pub use result_file::{
+    load_esim_res, load_esim_res_bytes, save_esim_res, save_esim_res_bytes, ResultIoError,
+    ResultMetadata,
+};
 
 use std::fs;
 use std::io;

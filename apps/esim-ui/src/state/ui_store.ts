@@ -1,19 +1,22 @@
-import type { EngineCapabilities } from "../bridge/engine_client";
+import type { EngineCapabilities, LibraryPart } from "../bridge/engine_client";
 import type { PinHitResult, WorldRect } from "../canvas/viewport";
 import type { ComponentType, RotationDeg } from "../types/schema";
 
-export type ToolMode = "select" | "place" | "wire";
+export type ToolMode = "select" | "place" | "wire" | "rect" | "line" | "text";
 export type CadTheme = "light" | "dark";
 export type EngineMode = "desktop" | "wasm";
-export type RightDockTab = "mcu" | "json";
+export type RightDockTab = "mcu" | "thermal" | "json";
 export type SimviewMode = "floating" | "split" | "maximized";
 
 export interface UiState {
   tool: ToolMode;
   placingType: ComponentType | null;
+  placingPart: LibraryPart | null;
   ghostRot: RotationDeg;
   selectedCompIds: string[];
   selectedWireIds: string[];
+  selectedAnnotationIds: string[];
+  annotationDrag: { kind: "rect" | "line"; x1: number; y1: number; x2: number; y2: number } | null;
   marqueeRect: WorldRect | null;
   hoveredCompId: string | null;
   hoveredPin: PinHitResult | null;
@@ -21,6 +24,7 @@ export interface UiState {
   editingCompId: string | null;
   cursorWorld: { x: number; y: number };
   wireStart: [number, number] | null;
+  wireCornerMode: "hv" | "vh";
   zoom: number;
   panX: number;
   panY: number;
@@ -45,9 +49,12 @@ export function createInitialUiState(): UiState {
   return {
     tool: "select",
     placingType: null,
+    placingPart: null,
     ghostRot: 0,
     selectedCompIds: [],
     selectedWireIds: [],
+    selectedAnnotationIds: [],
+    annotationDrag: null,
     marqueeRect: null,
     hoveredCompId: null,
     hoveredPin: null,
@@ -55,6 +62,7 @@ export function createInitialUiState(): UiState {
     editingCompId: null,
     cursorWorld: { x: 0, y: 0 },
     wireStart: null,
+    wireCornerMode: "hv",
     zoom: 1.0,
     panX: 20,
     panY: 10,

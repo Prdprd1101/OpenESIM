@@ -3,11 +3,18 @@
 use crate::linter::LintDiagnostic;
 use crate::mcu::abi::{ABI_VERSION, ARDUINO_SHIM_H, ESIM_ABI_H, STM32_HAL_SHIM_H};
 use std::fs;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 static COMPILE_SEQ: AtomicU64 = AtomicU64::new(1);
+static COMPILER_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub struct CompiledFirmware {
@@ -17,27 +24,38 @@ pub struct CompiledFirmware {
 }
 
 /// Locate a local C++ compiler (`g++` or `clang++`) in `PATH` or common Windows MSYS2/LLVM paths.
+/// Cached per process via `OnceLock` and invoked with `CREATE_NO_WINDOW` on Windows.
 pub fn find_cpp_compiler() -> Option<PathBuf> {
-    let candidates: &[&str] = if cfg!(windows) {
-        &[
-            "g++",
-            "clang++",
-            r"C:\msys64\ucrt64\bin\g++.exe",
-            r"C:\msys64\mingw64\bin\g++.exe",
-            r"C:\Program Files\LLVM\bin\clang++.exe",
-        ]
-    } else {
-        &["g++", "clang++"]
-    };
+    COMPILER_CACHE
+        .get_or_init(|| {
+            let candidates: &[&str] = if cfg!(windows) {
+                &[
+                    "g++",
+                    "clang++",
+                    r"C:\msys64\ucrt64\bin\g++.exe",
+                    r"C:\msys64\mingw64\bin\g++.exe",
+                    r"C:\Program Files\LLVM\bin\clang++.exe",
+                ]
+            } else if cfg!(target_os = "macos") {
+                &["g++", "clang++", "/usr/bin/clang++", "/opt/homebrew/bin/g++"]
+            } else {
+                &["g++", "clang++"]
+            };
 
-    for &cand in candidates {
-        if let Ok(output) = Command::new(cand).arg("--version").output() {
-            if output.status.success() {
-                return Some(PathBuf::from(cand));
+            for &cand in candidates {
+                let mut cmd = Command::new(cand);
+                cmd.arg("--version");
+                #[cfg(windows)]
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                if let Ok(output) = cmd.output() {
+                    if output.status.success() {
+                        return Some(PathBuf::from(cand));
+                    }
+                }
             }
-        }
-    }
-    None
+            None
+        })
+        .clone()
 }
 
 /// Deterministic 64-bit FNV-1a hash formatted as 16 lowercase hex chars.
@@ -208,6 +226,8 @@ extern "C" ESIM_EXPORT void esim_mcu_step(McuHostContext* ctx) {
     })?;
 
     let mut cmd = Command::new(&compiler);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.arg("-shared")
         .arg("-O2")
         .arg("-std=c++17")
@@ -217,8 +237,12 @@ extern "C" ESIM_EXPORT void esim_mcu_step(McuHostContext* ctx) {
     if !cfg!(windows) {
         cmd.arg("-fPIC");
     } else {
-        // Self-contained DLL on Windows (avoids missing libstdc++-6.dll at LoadLibrary time)
-        cmd.arg("-static-libgcc").arg("-static-libstdc++");
+        // Self-contained DLL on Windows (avoids missing libstdc++-6.dll / libwinpthread-1.dll at LoadLibrary time)
+        cmd.arg("-static-libgcc")
+            .arg("-static-libstdc++")
+            .arg("-Wl,-Bstatic")
+            .arg("-lwinpthread")
+            .arg("-Wl,-Bdynamic");
     }
 
     cmd.arg(&cpp_path).arg("-o").arg(&tmp_dll_path);

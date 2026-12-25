@@ -39,11 +39,55 @@ const PALETTE = ["#cc0000", "#0044cc", "#008833", "#c97a00", "#7c3aed", "#0891b2
 export function getSignalStyle(name: string, idx: number): { color: string; unit: string } {
   if (SIGNAL_META[name]) return SIGNAL_META[name];
   const lower = name.toLowerCase();
-  const unit = lower.startsWith("i(") || lower.endsWith(".i") ? "A" : "V";
+  let unit = "V";
+  if (
+    lower.startsWith("i(") ||
+    lower.endsWith(".i") ||
+    lower.endsWith(".ia") ||
+    lower.endsWith(".ib") ||
+    lower.endsWith(".ic") ||
+    lower.endsWith(".id") ||
+    lower.endsWith(".iq") ||
+    /^i\d+$/.test(lower) ||
+    lower.startsWith("i_")
+  ) {
+    unit = "A";
+  } else if (lower.endsWith(".rpm")) {
+    unit = "RPM";
+  } else if (lower.endsWith(".torque_e") || lower.endsWith(".torque")) {
+    unit = "N·m";
+  } else if (lower.endsWith(".omega_m")) {
+    unit = "rad/s";
+  } else if (lower.endsWith(".theta_e")) {
+    unit = "rad";
+  } else if (lower.endsWith(".freq_hz")) {
+    unit = "Hz";
+  }
   return {
     color: PALETTE[idx % PALETTE.length],
     unit,
   };
+}
+
+/**
+ * Reconcile previously persisted SIMVIEW screens against a new run's signal list.
+ * Keeps user's subplot layout & signal selection across F8 re-runs, dropping only vanished signals.
+ */
+export function reconcileScreensForSignals(
+  saved: SimviewScreen[] | undefined,
+  signals: string[],
+): SimviewScreen[] {
+  if (!saved || saved.length === 0) {
+    return createInitialScreens(signals);
+  }
+  const available = new Set(signals);
+  const filtered = saved
+    .map((scr) => ({
+      ...scr,
+      signals: scr.signals.filter((s) => available.has(s)),
+    }))
+    .filter((scr) => scr.signals.length > 0);
+  return filtered.length > 0 ? filtered : createInitialScreens(signals);
 }
 
 export function createInitialScreens(signals: string[]): SimviewScreen[] {

@@ -398,7 +398,9 @@ impl PwmBlock {
         }
         let period = 1.0 / self.freq;
         let phase_sec = (self.phase_rad / (2.0 * PI)) * period;
-        let eps = 1e-12 * period;
+        // Scale epsilon with `time` to prevent accumulated f64 addition drift (e.g. t = 8.851 ms @ 1us)
+        // from falling just short of a cycle boundary and stretching a pulse by +1 step.
+        let eps = (1e-12 * period).max(1e-11 * (time.abs() + phase_sec.abs()));
         let u = (time + phase_sec + eps).rem_euclid(period) / period; // [0, 1)
         let norm = if self.sawtooth {
             u
@@ -545,5 +547,368 @@ impl ControlBlock for SineSourceBlock {
     }
     fn evaluate(&mut self, _signals: &HashMap<String, f64>, _dt: f64, time: f64) -> f64 {
         self.offset + self.amp * (2.0 * PI * self.freq * time + self.phase_rad).sin()
+    }
+}
+
+const TWO_THIRDS_PI: f64 = 2.0 * PI / 3.0;
+const TAU: f64 = 2.0 * PI;
+
+#[inline]
+fn clarke_park_transform(a: f64, b: f64, c: f64, theta: f64) -> (f64, f64, f64) {
+    let d = (2.0 / 3.0)
+        * (a * theta.cos()
+            + b * (theta - TWO_THIRDS_PI).cos()
+            + c * (theta + TWO_THIRDS_PI).cos());
+    let q = -(2.0 / 3.0)
+        * (a * theta.sin()
+            + b * (theta - TWO_THIRDS_PI).sin()
+            + c * (theta + TWO_THIRDS_PI).sin());
+    let zero = (a + b + c) / 3.0;
+    (d, q, zero)
+}
+
+#[inline]
+fn inv_park_transform(d: f64, q: f64, theta: f64) -> (f64, f64, f64) {
+    let a = d * theta.cos() - q * theta.sin();
+    let b = d * (theta - TWO_THIRDS_PI).cos() - q * (theta - TWO_THIRDS_PI).sin();
+    let c = d * (theta + TWO_THIRDS_PI).cos() - q * (theta + TWO_THIRDS_PI).sin();
+    (a, b, c)
+}
+
+#[inline]
+fn read_sig(signals: &HashMap<String, f64>, raw: Option<&String>) -> f64 {
+    raw.map(|r| {
+        let (sign, name) = strip_signal_sign(r);
+        sign * signals.get(name).copied().unwrap_or(0.0)
+    })
+    .unwrap_or(0.0)
+}
+
+/// 9. Three-Phase Synchronous Reference Frame PLL (`in: [va, vb, vc]`, `out: theta_e`).
+///
+/// Extra outputs: `<id>.freq_hz`, `<id>.vd`, `<id>.vq`.
+pub struct PllBlock {
+    id: String,
+    inputs: Vec<String>,
+    out: String,
+    kp: f64,
+    ki: f64,
+    f_nom: f64,
+    theta_e: f64,
+    pi_int: f64,
+    freq_hz: f64,
+    vd: f64,
+    vq: f64,
+}
+
+impl PllBlock {
+    pub fn from_def(def: &ControlBlockDef) -> Self {
+        let kp = def.param_f64(&["kp", "Kp"]).unwrap_or(60.0);
+        let ki = def.param_f64(&["ki", "Ki"]).unwrap_or(800.0);
+        let f_nom = def.param_f64(&["f_nom", "freq", "f0"]).unwrap_or(50.0);
+        Self {
+            id: def.id.clone(),
+            inputs: def.inputs.clone(),
+            out: def.out.clone(),
+            kp,
+            ki,
+            f_nom,
+            theta_e: 0.0,
+            pi_int: 0.0,
+            freq_hz: f_nom,
+            vd: 0.0,
+            vq: 0.0,
+        }
+    }
+}
+
+impl ControlBlock for PllBlock {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn inputs(&self) -> &[String] {
+        &self.inputs
+    }
+    fn output(&self) -> &str {
+        &self.out
+    }
+    fn is_stateful_delay(&self) -> bool {
+        true
+    }
+    fn extra_output_names(&self) -> Vec<String> {
+        vec![
+            format!("{}.freq_hz", self.id),
+            format!("{}.vd", self.id),
+            format!("{}.vq", self.id),
+        ]
+    }
+    fn extra_outputs(&self) -> Vec<(String, f64)> {
+        vec![
+            (format!("{}.freq_hz", self.id), self.freq_hz),
+            (format!("{}.vd", self.id), self.vd),
+            (format!("{}.vq", self.id), self.vq),
+        ]
+    }
+    fn reset(&mut self) {
+        self.theta_e = 0.0;
+        self.pi_int = 0.0;
+        self.freq_hz = self.f_nom;
+        self.vd = 0.0;
+        self.vq = 0.0;
+    }
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, dt: f64, _time: f64) -> f64 {
+        let va = read_sig(signals, self.inputs.first());
+        let vb = read_sig(signals, self.inputs.get(1));
+        let vc = read_sig(signals, self.inputs.get(2));
+        let (vd, vq, _) = clarke_park_transform(va, vb, vc, self.theta_e);
+        self.vd = vd;
+        self.vq = vq;
+
+        // Normalize phase error by voltage magnitude so default Kp/Ki work from 1V to 400V
+        let mag = vd.hypot(vq);
+        let err = if mag > 1e-6 { vq / mag } else { 0.0 };
+
+        let omega_nom = TAU * self.f_nom;
+        let max_omega_delta = TAU * 500.0;
+        if dt > 0.0 {
+            self.pi_int = (self.pi_int + self.ki * err * dt).clamp(-max_omega_delta, max_omega_delta);
+        }
+        let omega = (omega_nom + self.kp * err + self.pi_int).clamp(TAU * 1.0, TAU * 1000.0);
+        self.freq_hz = omega / TAU;
+        if dt > 0.0 {
+            self.theta_e = (self.theta_e + omega * dt).rem_euclid(TAU);
+        }
+        self.theta_e
+    }
+}
+
+/// 10. Clarke-Park (`abc -> dq0`) block: `in: [a, b, c, theta]`, `out: d`.
+///
+/// Extra outputs: `<id>.d`, `<id>.q`, `<id>.zero` (plus optional `out_q` alias).
+pub struct ClarkeParkBlock {
+    id: String,
+    inputs: Vec<String>,
+    out: String,
+    out_q_alias: Option<String>,
+    last_d: f64,
+    last_q: f64,
+    last_zero: f64,
+}
+
+impl ClarkeParkBlock {
+    pub fn from_def(def: &ControlBlockDef) -> Self {
+        let out_q_alias = def
+            .param_str(&["out_q", "q_out"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        Self {
+            id: def.id.clone(),
+            inputs: def.inputs.clone(),
+            out: def.out.clone(),
+            out_q_alias,
+            last_d: 0.0,
+            last_q: 0.0,
+            last_zero: 0.0,
+        }
+    }
+}
+
+impl ControlBlock for ClarkeParkBlock {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn inputs(&self) -> &[String] {
+        &self.inputs
+    }
+    fn output(&self) -> &str {
+        &self.out
+    }
+    fn extra_output_names(&self) -> Vec<String> {
+        let mut names = vec![
+            format!("{}.d", self.id),
+            format!("{}.q", self.id),
+            format!("{}.zero", self.id),
+        ];
+        if let Some(q_alias) = &self.out_q_alias {
+            names.push(q_alias.clone());
+        }
+        names
+    }
+    fn extra_outputs(&self) -> Vec<(String, f64)> {
+        let mut outs = vec![
+            (format!("{}.d", self.id), self.last_d),
+            (format!("{}.q", self.id), self.last_q),
+            (format!("{}.zero", self.id), self.last_zero),
+        ];
+        if let Some(q_alias) = &self.out_q_alias {
+            outs.push((q_alias.clone(), self.last_q));
+        }
+        outs
+    }
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, _dt: f64, _time: f64) -> f64 {
+        let a = read_sig(signals, self.inputs.first());
+        let b = read_sig(signals, self.inputs.get(1));
+        let c = read_sig(signals, self.inputs.get(2));
+        let theta = read_sig(signals, self.inputs.get(3));
+        let (d, q, zero) = clarke_park_transform(a, b, c, theta);
+        self.last_d = d;
+        self.last_q = q;
+        self.last_zero = zero;
+        d
+    }
+}
+
+/// 11. Inverse Park (`dq -> abc`) block: `in: [d, q, theta]`, `out: a`.
+///
+/// Extra outputs: `<id>.a`, `<id>.b`, `<id>.c` (plus optional `out_b`, `out_c` aliases).
+pub struct InvParkBlock {
+    id: String,
+    inputs: Vec<String>,
+    out: String,
+    out_b_alias: Option<String>,
+    out_c_alias: Option<String>,
+    last_a: f64,
+    last_b: f64,
+    last_c: f64,
+}
+
+impl InvParkBlock {
+    pub fn from_def(def: &ControlBlockDef) -> Self {
+        let out_b_alias = def
+            .param_str(&["out_b", "b_out"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let out_c_alias = def
+            .param_str(&["out_c", "c_out"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        Self {
+            id: def.id.clone(),
+            inputs: def.inputs.clone(),
+            out: def.out.clone(),
+            out_b_alias,
+            out_c_alias,
+            last_a: 0.0,
+            last_b: 0.0,
+            last_c: 0.0,
+        }
+    }
+}
+
+impl ControlBlock for InvParkBlock {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn inputs(&self) -> &[String] {
+        &self.inputs
+    }
+    fn output(&self) -> &str {
+        &self.out
+    }
+    fn extra_output_names(&self) -> Vec<String> {
+        let mut names = vec![
+            format!("{}.a", self.id),
+            format!("{}.b", self.id),
+            format!("{}.c", self.id),
+        ];
+        if let Some(b_alias) = &self.out_b_alias {
+            names.push(b_alias.clone());
+        }
+        if let Some(c_alias) = &self.out_c_alias {
+            names.push(c_alias.clone());
+        }
+        names
+    }
+    fn extra_outputs(&self) -> Vec<(String, f64)> {
+        let mut outs = vec![
+            (format!("{}.a", self.id), self.last_a),
+            (format!("{}.b", self.id), self.last_b),
+            (format!("{}.c", self.id), self.last_c),
+        ];
+        if let Some(b_alias) = &self.out_b_alias {
+            outs.push((b_alias.clone(), self.last_b));
+        }
+        if let Some(c_alias) = &self.out_c_alias {
+            outs.push((c_alias.clone(), self.last_c));
+        }
+        outs
+    }
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, _dt: f64, _time: f64) -> f64 {
+        let d = read_sig(signals, self.inputs.first());
+        let q = read_sig(signals, self.inputs.get(1));
+        let theta = read_sig(signals, self.inputs.get(2));
+        let (a, b, c) = inv_park_transform(d, q, theta);
+        self.last_a = a;
+        self.last_b = b;
+        self.last_c = c;
+        a
+    }
+}
+
+/// 12. CustomBlock Plugin: safe expression-based control block (`params.expr`).
+///
+/// Variables: `in0..in7`, `t`, `dt`, `state`, `pi`. Functions: `sin`, `cos`, `abs`, `sqrt`, `min`, `max`, `clamp`.
+pub struct CustomBlock {
+    id: String,
+    inputs: Vec<String>,
+    out: String,
+    expr: crate::controls::expr::Expr,
+    state: f64,
+    uses_state: bool,
+}
+
+impl CustomBlock {
+    pub fn from_def(def: &ControlBlockDef) -> Result<Self, String> {
+        let raw_expr = def
+            .param_str(&["expr", "Expr", "expression"])
+            .unwrap_or("in0");
+        let expr = crate::controls::expr::parse_expr(raw_expr)?;
+        let uses_state = raw_expr.to_ascii_lowercase().contains("state");
+        Ok(Self {
+            id: def.id.clone(),
+            inputs: def.inputs.clone(),
+            out: def.out.clone(),
+            expr,
+            state: 0.0,
+            uses_state,
+        })
+    }
+}
+
+impl ControlBlock for CustomBlock {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn inputs(&self) -> &[String] {
+        &self.inputs
+    }
+    fn output(&self) -> &str {
+        &self.out
+    }
+    fn is_stateful_delay(&self) -> bool {
+        self.uses_state
+    }
+    fn reset(&mut self) {
+        self.state = 0.0;
+    }
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, dt: f64, time: f64) -> f64 {
+        let mut inputs = [0.0_f64; 8];
+        for (idx, slot) in inputs.iter_mut().enumerate() {
+            if let Some(raw) = self.inputs.get(idx) {
+                *slot = read_sig(signals, Some(raw));
+            }
+        }
+        let ctx = crate::controls::expr::EvalContext {
+            inputs,
+            t: time,
+            dt,
+            state: self.state,
+        };
+        let out_val = self.expr.eval(&ctx);
+        self.state = out_val;
+        out_val
     }
 }

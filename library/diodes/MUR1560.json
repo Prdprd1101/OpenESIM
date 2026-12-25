@@ -1,0 +1,25 @@
+{
+  "part_id": "MUR1560",
+  "category": "Diode",
+  "manufacturer": "onsemi",
+  "description": "600V 15A Ultrafast Recovery Rectifier Diode (TO-220)",
+  "component_type": "IdealDiode",
+  "params": {
+    "v_f": 1.2,
+    "r_on": 0.02,
+    "r_off": 1e6,
+    "v_rrm": 600,
+    "i_f_avg": 15,
+    "t_rr_ns": 60
+  },
+  "thermal": {
+    "e_on_mj": 0.0,
+    "e_off_mj": 0.08,
+    "v_ref": 300.0,
+    "i_ref": 15.0,
+    "r_th_jc": 1.5,
+    "r_th_ca": 12.0,
+    "t_amb": 25.0,
+    "t_j_max": 175.0
+  }
+}

@@ -1,5 +1,5 @@
-import type { CircuitFile, ComponentLayout } from "../types/schema";
-import { getSymbolMeta } from "../symbols/iec_symbols";
+import type { CircuitFile, ComponentLayout, McuBlock } from "../types/schema";
+import { getMcuBoxGeometry, getSymbolMeta } from "../symbols/iec_symbols";
 
 export const GRID_SIZE = 20;
 
@@ -7,11 +7,17 @@ export function snapToGrid(value: number, gridSize = GRID_SIZE): number {
   return Math.round(value / gridSize) * gridSize;
 }
 
-export function getComponentWorldPins(type: string, layout: ComponentLayout): [number, number][] {
+export function getComponentWorldPins(
+  type: string,
+  layout: ComponentLayout,
+  mcuBlock?: McuBlock | null,
+): [number, number][] {
   const rad = (layout.rot * Math.PI) / 180;
   const cos = Math.round(Math.cos(rad));
   const sin = Math.round(Math.sin(rad));
-  return getSymbolMeta(type).pins.map((p) => {
+  const pinDefs =
+    type === "MCU" && mcuBlock ? getMcuBoxGeometry(mcuBlock).pins : getSymbolMeta(type).pins;
+  return pinDefs.map((p) => {
     const rx = p.x * cos - p.y * sin;
     const ry = p.x * sin + p.y * cos;
     return [layout.x + rx, layout.y + ry];

@@ -3,8 +3,9 @@ import type { CircuitFile } from "../types/schema";
 import type { UiState } from "../state/ui_store";
 import { detectJunctions, getComponentWorldPins, GRID_SIZE } from "./grid";
 import { buildOrthogonalWire } from "./router";
-import { getComponentLabelBox, getNetLabelTagWidth } from "./viewport";
-import { drawComponentSymbol, formatParamDisplay, type SymbolColors } from "../symbols/iec_symbols";
+import { getAnnotationBounds, getComponentLabelBox, getNetLabelTagWidth } from "./viewport";
+import { drawComponentSymbol, formatParamDisplay, getMcuBoxGeometry, type SymbolColors } from "../symbols/iec_symbols";
+import { hasComponentOverlap } from "../state/circuit_store";
 
 interface CadPalette {
   bg: string;
@@ -115,17 +116,41 @@ export function renderSchematic(
 
   const selectedCompSet = new Set(ui.selectedCompIds);
   const selectedWireSet = new Set(ui.selectedWireIds);
+  const selectedAnnSet = new Set(ui.selectedAnnotationIds);
   const errorCompIds = new Set(
     diagnostics.filter((d) => d.targetType === "component" && d.targetId).map((d) => d.targetId!),
   );
   const hasGlobalError = diagnostics.some((d) => d.targetType === "global" && d.severity === "error");
 
-  // 3. Wires
+  // 2b. Background Schematic Annotations (rect frames & lines behind components)
+  for (const ann of circuit.layout.annotations ?? []) {
+    if (ann.kind === "text") continue;
+    const isSel = selectedAnnSet.has(ann.id);
+    const col = ann.color ?? (ui.theme === "dark" ? "#94a3b8" : "#475569");
+    ctx.save();
+    ctx.strokeStyle = isSel ? pal.selectStroke : col;
+    ctx.lineWidth = isSel ? 2 : 1.4;
+    if (ann.dashed) ctx.setLineDash([6, 4]);
+    if (ann.kind === "rect") {
+      const b = getAnnotationBounds(ann);
+      ctx.fillStyle = isSel ? pal.selectFill : "transparent";
+      ctx.fillRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+      ctx.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+    } else if (ann.kind === "line") {
+      ctx.beginPath();
+      ctx.moveTo(ann.x, ann.y);
+      ctx.lineTo(ann.x2 ?? ann.x, ann.y2 ?? ann.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 3. Wires (honoring custom per-wire `wire.color` — [P4-UI-ANN-1])
   for (const wire of circuit.layout.wires) {
     if (wire.points.length < 2) continue;
     const isSel = selectedWireSet.has(wire.id);
-    ctx.strokeStyle = isSel ? pal.wireSelected : pal.wire;
-    ctx.lineWidth = isSel ? 2.2 : 1.5;
+    ctx.strokeStyle = isSel ? pal.wireSelected : wire.color ?? pal.wire;
+    ctx.lineWidth = isSel ? 2.4 : 1.5;
     ctx.lineCap = "square";
     ctx.lineJoin = "miter";
     ctx.beginPath();
@@ -160,7 +185,7 @@ export function renderSchematic(
       ctx.translate(layout.x, layout.y);
       ctx.rotate((layout.rot * Math.PI) / 180);
       if (comp.type === "NetLabel") {
-        const tagW = getNetLabelTagWidth(String(comp.params.Net ?? "NET"));
+        const tagW = getNetLabelTagWidth(String(comp.params.Net ?? ""));
         if (isSelected) {
           ctx.fillStyle = pal.selectFill;
           ctx.fillRect(-3, -11, tagW + 6, 22);
@@ -179,7 +204,7 @@ export function renderSchematic(
         ctx.setLineDash(isSelected || isErr ? [3, 2] : [2, 2]);
         ctx.strokeRect(-36, -36, 72, 72);
       }
-      ctx.restore();
+  ctx.restore();
     }
 
     const symColors: SymbolColors = {
@@ -191,7 +216,7 @@ export function renderSchematic(
     };
 
     if (comp.type === "NetLabel") {
-      const labelText = String(comp.params.Net ?? "NET");
+      const labelText = String(comp.params.Net ?? "");
       const tagW = getNetLabelTagWidth(labelText);
       ctx.save();
       ctx.translate(layout.x, layout.y);
@@ -211,27 +236,78 @@ export function renderSchematic(
 
       ctx.fillStyle = isErr ? pal.error : pal.symAccent;
       ctx.font = "600 10.5px Consolas, 'Courier New', monospace";
-      ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(labelText, 10, 0.5);
+      // Keep NetLabel text upright when rotated 180° (Phase 4.1)
+      if (layout.rot === 180) {
+        ctx.save();
+        ctx.translate(8 + (tagW - 8) / 2, 0);
+        ctx.rotate(Math.PI);
+        ctx.textAlign = "center";
+        ctx.fillText(labelText, 0, 0.5);
+        ctx.restore();
+      } else {
+        ctx.textAlign = "left";
+        ctx.fillText(labelText, 10, 0.5);
+      }
 
       ctx.fillStyle = isErr ? pal.error : pal.symAccent;
       ctx.beginPath();
       ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
+  ctx.restore();
       continue;
     }
 
+    const matchingMcu = comp.type === "MCU" ? circuit.mcu?.find((m) => m.id === comp.id) : undefined;
     ctx.save();
     ctx.translate(layout.x, layout.y);
     ctx.rotate((layout.rot * Math.PI) / 180);
-    drawComponentSymbol(ctx, comp.type, symColors, comp.id);
+    if (comp.type === "MCU" && matchingMcu) {
+      const geom = getMcuBoxGeometry(matchingMcu);
+      ctx.strokeStyle = symColors.stroke;
+      ctx.fillStyle = symColors.fill;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const lp of geom.leftPins) {
+        ctx.moveTo(lp.x, lp.y);
+        ctx.lineTo(-geom.halfW, lp.y);
+      }
+      for (const rp of geom.rightPins) {
+        ctx.moveTo(geom.halfW, rp.y);
+        ctx.lineTo(rp.x, rp.y);
+      }
+      ctx.stroke();
+
+      ctx.fillRect(-geom.halfW, -geom.halfH, geom.halfW * 2, geom.halfH * 2);
+      ctx.strokeRect(-geom.halfW, -geom.halfH, geom.halfW * 2, geom.halfH * 2);
+
+      // Pin labels inside Dynamic MCU box
+      ctx.fillStyle = symColors.text;
+      ctx.font = "600 8.5px Consolas, monospace";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      for (const lp of geom.leftPins) {
+        ctx.fillText(lp.name, -geom.halfW + 3, lp.y);
+      }
+      ctx.textAlign = "right";
+      for (const rp of geom.rightPins) {
+        ctx.fillText(rp.name, geom.halfW - 3, rp.y);
+      }
+
+      ctx.textAlign = "center";
+      ctx.font = "bold 9.5px 'Segoe UI', Arial, sans-serif";
+      ctx.fillText(comp.id, 0, -5);
+      ctx.fillStyle = symColors.param;
+      ctx.font = "8px Consolas, monospace";
+      ctx.fillText(matchingMcu.board.startsWith("stm32") ? "STM32" : "Arduino", 0, 7);
+    } else {
+      drawComponentSymbol(ctx, comp.type, symColors, comp.id);
+    }
     ctx.restore();
 
     // Pin dots when hovered, selected, or in wire mode
     if (isHovered || ui.tool === "wire" || isSelected || ui.hoveredPin?.compId === comp.id) {
-      const pins = getComponentWorldPins(comp.type, layout);
+      const pins = getComponentWorldPins(comp.type, layout, matchingMcu);
       ctx.fillStyle = isErr ? pal.error : pal.symAccent;
       for (const [px, py] of pins) {
         ctx.beginPath();
@@ -250,7 +326,7 @@ export function renderSchematic(
       ctx.lineWidth = 1;
       ctx.setLineDash([2, 2]);
       ctx.strokeRect(labelBox.x, labelBox.y, labelBox.w, labelBox.h);
-      ctx.restore();
+  ctx.restore();
     }
 
     const titleText =
@@ -260,8 +336,10 @@ export function renderSchematic(
         ? String(comp.params.Name ?? comp.id)
         : comp.id;
 
-    ctx.fillStyle = isErr ? pal.error : pal.symText;
-    ctx.font = "600 11px 'Segoe UI', Arial, sans-serif";
+    const labelFontSize = layout.font_size ?? 11;
+    const labelColor = isErr ? pal.error : layout.label_color ?? pal.symText;
+    ctx.fillStyle = labelColor;
+    ctx.font = `600 ${labelFontSize}px 'Segoe UI', Arial, sans-serif`;
     ctx.textAlign = labelBox.anchor;
     ctx.textBaseline = "alphabetic";
     ctx.fillText(titleText, layout.x + labelBox.lx, layout.y + labelBox.ly);
@@ -277,9 +355,10 @@ export function renderSchematic(
         .join(", ");
 
       if (shownParams) {
-        ctx.fillStyle = pal.symParam;
-        ctx.font = "10px Consolas, 'Courier New', monospace";
-        ctx.fillText(shownParams, layout.x + labelBox.lx, layout.y + labelBox.ly + 12);
+        const paramFontSize = Math.max(8, labelFontSize - 1);
+        ctx.fillStyle = layout.label_color ?? pal.symParam;
+        ctx.font = `${paramFontSize}px Consolas, 'Courier New', monospace`;
+        ctx.fillText(shownParams, layout.x + labelBox.lx, layout.y + labelBox.ly + paramFontSize + 2);
       }
     }
   }
@@ -334,6 +413,34 @@ export function renderSchematic(
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(text, fx + padX, fy + boxH / 2 + 0.5);
+  ctx.restore();
+  }
+
+  // 5c. Text Note Annotations (rendered above components for crisp readability)
+  for (const ann of circuit.layout.annotations ?? []) {
+    if (ann.kind !== "text") continue;
+    const isSel = selectedAnnSet.has(ann.id);
+    const fs = ann.fontSize ?? 13;
+    const text = ann.text ?? "Note";
+    const lines = text.split("\n");
+    ctx.save();
+    if (isSel) {
+      const b = getAnnotationBounds(ann);
+      ctx.fillStyle = pal.selectFill;
+      ctx.strokeStyle = pal.selectStroke;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 2]);
+      ctx.fillRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+      ctx.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+      ctx.setLineDash([]);
+    }
+    ctx.fillStyle = ann.color ?? pal.symText;
+    ctx.font = `600 ${fs}px 'Segoe UI', Arial, sans-serif`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, ann.x, ann.y + idx * fs * 1.3);
+    });
     ctx.restore();
   }
 
@@ -347,7 +454,7 @@ export function renderSchematic(
     ctx.strokeStyle = pal.probe;
     ctx.lineWidth = 1.6;
     ctx.strokeRect(ui.hoveredPin.x - 6, ui.hoveredPin.y - 6, 12, 12);
-    ctx.restore();
+  ctx.restore();
   }
 
   // 7. Directional Marquee Box Selection (Left->Right: Crossing green dashed, Right->Left: Window blue solid)
@@ -370,28 +477,41 @@ export function renderSchematic(
     ctx.lineWidth = 1.2;
     ctx.fillRect(x, y, w, h);
     ctx.strokeRect(x, y, w, h);
-    ctx.restore();
+  ctx.restore();
   }
 
-  // 8. Click-to-Stamp Ghost Preview
+  // 8. Click-to-Stamp Ghost Preview (with overlap warning box — Phase 4.1)
   if (ui.tool === "place" && ui.placingType) {
+    const isBlocked =
+      ui.placingType !== "NetLabel" &&
+      hasComponentOverlap(circuit, ui.cursorWorld.x, ui.cursorWorld.y);
     ctx.save();
-    ctx.globalAlpha = 0.65;
+    ctx.globalAlpha = 0.7;
     ctx.translate(ui.cursorWorld.x, ui.cursorWorld.y);
     ctx.rotate((ui.ghostRot * Math.PI) / 180);
     drawComponentSymbol(ctx, ui.placingType, {
-      stroke: pal.symStroke,
+      stroke: isBlocked ? pal.error : pal.symStroke,
       fill: pal.symFill,
-      text: pal.symText,
+      text: isBlocked ? pal.error : pal.symText,
       param: pal.symParam,
       probe: pal.probe,
     });
+    if (isBlocked) {
+      ctx.strokeStyle = pal.error;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 2]);
+      ctx.strokeRect(-32, -32, 64, 64);
+    }
     ctx.restore();
   }
 
-  // 9. Orthogonal Wire Preview (both W-mode and Smart Pin-to-Wire)
+  // 9. Orthogonal Wire Preview (follows cursor direction & Space toggles corner mode)
   if (ui.wireStart) {
-    const pts = buildOrthogonalWire(ui.wireStart, [ui.cursorWorld.x, ui.cursorWorld.y]);
+    const pts = buildOrthogonalWire(
+      ui.wireStart,
+      [ui.cursorWorld.x, ui.cursorWorld.y],
+      ui.wireCornerMode,
+    );
     if (pts.length >= 2) {
       ctx.save();
       ctx.strokeStyle = pal.wirePreview;
@@ -403,8 +523,29 @@ export function renderSchematic(
         ctx.lineTo(pts[i][0], pts[i][1]);
       }
       ctx.stroke();
-      ctx.restore();
+  ctx.restore();
     }
+  }
+
+  // 9b. Live Annotation Drag Preview (rect / line)
+  if (ui.annotationDrag) {
+    ctx.save();
+    ctx.strokeStyle = pal.selectStroke;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 3]);
+    if (ui.annotationDrag.kind === "rect") {
+      const x = Math.min(ui.annotationDrag.x1, ui.annotationDrag.x2);
+      const y = Math.min(ui.annotationDrag.y1, ui.annotationDrag.y2);
+      const w = Math.abs(ui.annotationDrag.x2 - ui.annotationDrag.x1);
+      const h = Math.abs(ui.annotationDrag.y2 - ui.annotationDrag.y1);
+      ctx.strokeRect(x, y, w, h);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(ui.annotationDrag.x1, ui.annotationDrag.y1);
+      ctx.lineTo(ui.annotationDrag.x2, ui.annotationDrag.y2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   ctx.restore();
@@ -472,6 +613,6 @@ export function renderSchematic(
     lines.forEach((line, idx) => {
       ctx.fillText(line, boxX + padX, boxY + padY + lineH * idx + lineH / 2);
     });
-    ctx.restore();
+  ctx.restore();
   }
 }

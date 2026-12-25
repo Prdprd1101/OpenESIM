@@ -2,6 +2,26 @@
 
 All notable changes to **OpenESIM** are documented in this file.
 
+## [1.0.0] - 2026-12-25
+
+First stable official release of **OpenESIM** — Cross-platform Power Electronics, Motor Drives, Thermal Analysis, MCU SIL, WebAssembly & MCP AI Agent Simulator (`Apache-2.0 OR MIT`).
+
+### Added
+- **Motor Drives, Transformer & FOC Control (`crates/esim-core`):**
+  - `PMSM` ($dq0$), `InductionMotor` ($\alpha\beta$), `BLDC` (120° trapezoidal), and 4-pin `Transformer` with hidden winding nodes.
+  - `PLL`, `ClarkePark`, `InvPark`, safe expression **`CustomBlock`**, `PulseVoltageSource`, `ACSource`, Electrical High-Z Gate on switches, real 0 V Ammeter `CurrentProbe`, and `t = 0` Operating Point IC (`[DEFERRED-P1-1]`).
+- **Thermal & Switching/Conduction Loss Analysis (`thermal.rs`, `library/*.json`, `ThermalPanel.tsx`):**
+  - Real power semiconductor datasheet library (`IRF540N`, `SiC_C3M0065090D`, `IRFP460`, `IKW40N120H3`, `FF450R12ME4`, `MUR1560`, `C3D10060A`, `half_bridge_leg`) with thermal parameters.
+  - Per-device $P_{cond}, P_{sw}, P_{total}, T_j$ (`OVER TEMP` alert) and converter efficiency $\eta\%$ across CLI, Desktop IPC (`get_thermal_summary`), WebAssembly, and SIMVIEW/Inspector.
+- **WebAssembly Engine (`crates/esim-wasm` + `wasm_worker.ts`):**
+  - Zero-install browser execution via Rust `wasm32-unknown-unknown` in a Dedicated Web Worker + IndexedDB auto-save.
+- **Multi-Threaded Batch Sweep & MCP Server (`esim-cli sweep`, `scripts/esim_mcp_server.py`):**
+  - Multi-threaded parameter sweeps and 7-tool MCP Server (`lint_circuit`, `run_simulation`, `compute_fft`, `batch_parameter_sweep`, `list_library_parts`, `load_library_part`, `analyze_thermal_loss`).
+- **Schematic & SIMVIEW UX Polish:**
+  - Dual-Layer Canvas SIMVIEW with `rAF` throttling, Pan/Hand tool, Double-Click Add/Delete & Multi-Select Curves, Annotations (`rect`/`line`/`text`), wire colors, Copy/Paste (`Ctrl`/`Cmd`), Single-Tab Mode with 3-button dirty prompt, `Refresh (F5)`, OpenESIM App Icon & Splash Screen.
+- **Cross-Platform CI/CD & Documentation:**
+  - `.github/workflows/release.yml` for automated Windows (`.exe`/`.msi`/Portable `.zip`) and macOS (`.dmg` Apple Silicon + Intel) releases, plus `docs/ADDING_COMPONENTS.md`.
+
 ## [0.9.0] - 2026-12-23
 
 Initial public open-source pre-1.0 release (dual-licensed under `Apache-2.0 OR MIT`).

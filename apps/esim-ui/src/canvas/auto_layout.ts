@@ -134,6 +134,25 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
 
   const missingElectrical = circuit.electrical.filter((c) => !existingIds.has(c.id));
 
+  // Ensure every McuBlock in circuit.mcu[] has a corresponding visual MCU component in electrical[] (Phase 4.1)
+  const synthesizedMcus: ElectricalComponent[] = [];
+  for (const mcu of circuit.mcu ?? []) {
+    if (!mcu?.id || electricalIds.has(mcu.id)) continue;
+    synthesizedMcus.push({
+      id: mcu.id,
+      type: "MCU",
+      nodes: Object.values(mcu.pins ?? {}),
+      params: {
+        Board: mcu.board || "arduino_uno",
+        File: mcu.firmware ?? "embedded",
+      },
+    });
+    electricalIds.add(mcu.id);
+    if (!existingIds.has(mcu.id)) {
+      missingElectrical.push(synthesizedMcus[synthesizedMcus.length - 1]);
+    }
+  }
+
   // Collect existing electrical node names and switch gate names before adding new control blocks
   const existingElecNodes = new Set<string>();
   const existingSwitchGatePins = new Map<string, [number, number][]>();
@@ -206,8 +225,14 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
     });
   }
 
-  if (missingElectrical.length === 0 && missingControls.length === 0) {
+  if (missingElectrical.length === 0 && missingControls.length === 0 && synthesizedMcus.length === 0) {
     return promoteLayoutLabelsToComponents(circuit);
+  }
+  if (missingElectrical.length === 0 && missingControls.length === 0 && synthesizedMcus.length > 0) {
+    return promoteLayoutLabelsToComponents({
+      ...circuit,
+      electrical: [...circuit.electrical, ...synthesizedMcus],
+    });
   }
 
   // Compute bounding box of existing placed circuit (never move existing items)
@@ -241,7 +266,7 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
   let cursorY = snapToGrid(hasExisting ? maxY + 120 : 160);
   const rowSpacing = 100;
 
-  const nextElectrical = [...circuit.electrical, ...missingControls];
+  const nextElectrical = [...circuit.electrical, ...synthesizedMcus, ...missingControls];
   const nextLayouts: Record<string, ComponentLayout> = { ...existingLayouts };
 
   const defaultDisplayKeys = (comp: ElectricalComponent) =>

@@ -14,6 +14,7 @@ interface MenuBarProps {
   menus: MenuGroup[];
   openMenu: string | null;
   engineMode: EngineMode;
+  isFallbackPreview?: boolean;
   capsTooltip: string;
   onToggleMenu: (id: string, e: React.MouseEvent) => void;
   onCloseMenu: () => void;
@@ -23,6 +24,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   menus,
   openMenu,
   engineMode,
+  isFallbackPreview,
   capsTooltip,
   onToggleMenu,
   onCloseMenu,
@@ -67,8 +69,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         <span className={`status-dot ${engineMode === "wasm" ? "wasm" : ""}`} />
         <span>
           {engineMode === "desktop"
-            ? "OpenESIM v0.9.0 | Desktop Native"
-            : "OpenESIM v0.9.0 | Web"}
+            ? "OpenESIM v1.0.0 | Desktop Native"
+            : isFallbackPreview
+            ? "OpenESIM v1.0.0 | Web WASM (Preview)"
+            : "OpenESIM v1.0.0 | Web WASM"}
         </span>
       </div>
     </div>

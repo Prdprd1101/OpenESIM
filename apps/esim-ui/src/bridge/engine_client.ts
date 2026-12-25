@@ -6,6 +6,28 @@ export interface EngineCapabilities {
   supportsParquet: boolean;
   supportsNativeDialog: boolean;
   maxThreads: number;
+  isFallbackPreview?: boolean;
+}
+
+export interface DeviceThermalReport {
+  id: string;
+  compType: string;
+  partId?: string;
+  pCondW: number;
+  pSwW: number;
+  pTotalW: number;
+  tAmbientC: number;
+  tJunctionC: number;
+  tJMaxC: number;
+  overTemp: boolean;
+}
+
+export interface ThermalSummary {
+  totalLossW: number;
+  pInW: number;
+  pOutW: number;
+  efficiencyPct: number;
+  devices: DeviceThermalReport[];
 }
 
 export interface LintDiagnostic {
@@ -67,6 +89,15 @@ export interface OpenedResultInfo {
   tStop: number;
 }
 
+export interface LibraryPart {
+  part_id: string;
+  category: string;
+  manufacturer: string;
+  description: string;
+  component_type: string;
+  params: Record<string, string | number>;
+}
+
 export interface EngineClient {
   getCapabilities(): Promise<EngineCapabilities>;
   lintCircuit(
@@ -90,6 +121,7 @@ export interface EngineClient {
     maxBins?: number,
   ): Promise<FftSpectrum>;
   getSerialLogs(runId: string): Promise<SerialLogEntry[]>;
+  getThermalSummary(runId: string): Promise<ThermalSummary | null>;
   createFirmwareFile(relPath: string, board: string, baseDir?: string): Promise<string>;
   openInVscode(filePath: string, baseDir?: string): Promise<void>;
   releaseRun(runId: string): Promise<void>;
@@ -97,6 +129,7 @@ export interface EngineClient {
   openResult(
     input?: string | { fileName: string; bytes: Uint8Array },
   ): Promise<OpenedResultInfo>;
+  listLibraryParts(): Promise<LibraryPart[]>;
 }
 
 export function isTauriRuntime(): boolean {
