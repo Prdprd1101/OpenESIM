@@ -1246,7 +1246,7 @@ export const App: React.FC = () => {
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [handleZoomBy]);
+  }, [handleZoomBy, startupStage]);
 
   const handleOpenFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1534,7 +1534,7 @@ export const App: React.FC = () => {
         {
           label: "About OpenESIM",
           action: () =>
-            setStatus("OpenESIM v1.1.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
+            setStatus("OpenESIM v1.1.1 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
         },
       ],
     },
@@ -1557,7 +1557,7 @@ export const App: React.FC = () => {
                   ? "Initializing Simulation Engine..."
                   : "Loading Parts Library..."}
               </span>
-              <span className="startup-splash-brand">OpenESIM v1.1.0</span>
+              <span className="startup-splash-brand">OpenESIM v1.1.1</span>
             </div>
             <div className="startup-splash-track">
               <div

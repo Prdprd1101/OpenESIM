@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "esim-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "esim-core",
  "serde_json",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "esim-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "flate2",
  "libloading",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "esim-wasm"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "esim-core",
  "serde",

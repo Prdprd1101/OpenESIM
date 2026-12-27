@@ -2,6 +2,14 @@
 
 All notable changes to **OpenESIM** are documented in this file.
 
+## [1.1.1] - 2026-12-27
+
+Hotfix release for Schematic Canvas scroll-wheel zoom and `SumBlock` double-negation.
+
+### Fixed
+- **Schematic Scroll-Wheel Zoom (`apps/esim-ui/src/App.tsx`):** Added `startupStage` to the canvas `wheel` listener `useEffect` dependencies so mouse-wheel zoom attaches reliably once the Startup Splash screen finishes and `<canvas>` mounts.
+- **`SumBlock` Double-Negation (`crates/esim-core/src/controls/blocks.rs`, `apps/esim-ui/src/canvas/netlist_sync.ts`):** Prevented `SumBlock` from multiplying explicit `-` input signal prefixes with `params.signs = "+-"` (`(-1) × (-1) = +1`) and stripped redundant `signs`/`Signs` from `controls[].params` when `netlist_sync` encodes sign prefixes onto `in[]`.
+
 ## [1.1.0] - 2026-12-26
 
 Major component library expansion, **Model Level 1/2 (Ideal vs Real Physics)**, 9-category full-name Library Browser, and critical Report #6 fixes.
