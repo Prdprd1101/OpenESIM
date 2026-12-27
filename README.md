@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust)](crates/esim-core)
 
-**OpenESIM v1.1.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
+**OpenESIM v1.1.1** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
 
 > **⚠️ Legal Disclaimer & No Liability:** OpenESIM is early-stage open-source software provided **"AS IS"** without any warranty. It is intended for **education, learning, research, and prototyping only** — **NOT** for industrial, commercial, or safety-critical engineering designs. The authors and contributors accept **no legal liability** for any hardware damage, injury, financial loss, or design failure resulting from its use. See [Disclaimer & Limitation of Liability](#disclaimer--limitation-of-liability) below.
 
