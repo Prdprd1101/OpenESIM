@@ -1,6 +1,6 @@
 # OpenESIM
 
-[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.1.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
+[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.1.1-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust)](crates/esim-core)
 
