@@ -24,14 +24,28 @@ interface PreviewRunData {
 const POWER_TWO_TERMINAL_TYPES = new Set([
   "DCSource",
   "ACSource",
+  "DCCurrentSource",
   "PulseVoltageSource",
+  "SquareVoltageSource",
+  "SawtoothVoltageSource",
+  "MultiStepVoltageSource",
+  "VoltageNoiseSource",
+  "CurrentNoiseSource",
   "Resistor",
   "Inductor",
   "Capacitor",
   "IdealDiode",
+  "ZenerDiode",
   "MOSFET",
   "IGBT",
   "IdealSwitch",
+  "Thyristor",
+  "TRIAC",
+  "BJT",
+  "OpAmp",
+  "VoltageRegulator",
+  "Relay",
+  "Optocoupler",
 ]);
 
 function parseStrictEngNumber(raw: unknown): number | null {

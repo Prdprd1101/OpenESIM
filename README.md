@@ -1,10 +1,12 @@
 # OpenESIM
 
-[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.0.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
+[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.1.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust)](crates/esim-core)
 
-**OpenESIM v1.0.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
+**OpenESIM v1.1.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
+
+> **⚠️ Legal Disclaimer & No Liability:** OpenESIM is early-stage open-source software provided **"AS IS"** without any warranty. It is intended for **education, learning, research, and prototyping only** — **NOT** for industrial, commercial, or safety-critical engineering designs. The authors and contributors accept **no legal liability** for any hardware damage, injury, financial loss, or design failure resulting from its use. See [Disclaimer & Limitation of Liability](#disclaimer--limitation-of-liability) below.
 
 ---
 
@@ -14,15 +16,15 @@
 
 | Package | Best For | How to Run |
 | :--- | :--- | :--- |
-| **`OpenESIM_1.0.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install, then launch **OpenESIM** from Start Menu |
-| **`OpenESIM_1.0.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
+| **`OpenESIM_1.1.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install, then launch **OpenESIM** from Start Menu |
+| **`OpenESIM_1.1.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
 | **`esim-desktop.exe`** *(Portable)* | No installation / USB | Extract portable folder and double-click `esim-desktop.exe` |
 
 ### First-Time Launch (Windows SmartScreen)
 Because OpenESIM is an unsigned open-source release, Windows may show *"Windows protected your PC"* on first launch: click **More info** → **Run anyway**.
 
 ### Download & First-Time Launch on macOS (Apple Silicon & Intel)
-Download `OpenESIM_1.0.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.0.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
+Download `OpenESIM_1.1.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.1.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
 1. **Right-click (or Control-click)** `OpenESIM.app` → **Open** → **Open**
 2. Or run in Terminal:
    ```bash
@@ -41,18 +43,17 @@ Download `OpenESIM_1.0.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.0.0
 
 ---
 
-## What's New in v1.0.0 (Upgraded from v0.9.0)
+## What's New in v1.1.0
 
-- **New Capabilities:** 3-Phase Motor Drives (`PMSM`, `InductionMotor`, `BLDC`), `Transformer`, `PLL`, `ClarkePark`/`InvPark`, `CustomBlock` expressions, `PulseVoltageSource`, `ACSource`, Thermal & Loss Analysis ($P_{cond}, P_{sw}, T_j, \eta\%$), WebAssembly browser engine (`esim-wasm`), Multi-threaded `esim-cli sweep`, and 7-tool MCP Server.
-- **Key Fixes from v0.9.0:**
-  - **SIMVIEW 60 FPS Performance:** Dual-Layer Canvas + `rAF` throttling + lazy fetching (fixes cursor/zoom lag on large waveforms).
-  - **Solver & Probe Accuracy:** Fixed PWM floating-point drift on long runs, upgraded `CurrentProbe` to a true 0 V MNA ammeter (preserves `vout` & custom names like `I(load)`), added Electrical High-Z Gate (`100 MΩ`), `t = 0` initial conditions, and `FLOATING_PROBE` / `DUPLICATE_PROBE_NAME` linter checks.
-  - **Startup & Editor Polish:** Non-blocking async startup with OpenESIM App Icon & Splash Screen, Copy/Paste (`Ctrl`/`Cmd`), `Refresh (F5)`, Single-Tab 3-button dirty prompt, `Y-Axis Settings` layout fix, and macOS (`.dmg`) support.
-- Full details: see [**CHANGELOG.md**](CHANGELOG.md).
+- **9-Category Full-Name Library Browser:** Reorganized into `Passive`, `Switches`, `Active & Semiconductors`, `Sources`, `Math & Control`, `Digital & Logic`, `Motors`, `Probes & Ground`, and `MCU & System`.
+- **Model Level 1 / Level 2 (Ideal vs Real Physics):** Switch between fast Ideal models (`Level 1`) and physical non-ideal models (`Level 2`: self-heating R, ESR/ESL/bias C, saturating DCR/core-loss L, snubber/body-diode/Coss switches).
+- **7-Group Component Expansion:** Added `Relay`, `Thyristor (SCR)`, `TRIAC`, `Optocoupler`, `BJT (NPN/PNP)`, `OpAmp`, `VoltageRegulator`, `ZenerDiode`, `IsolatedGround`, 6 new sources (`Square`, `Sawtooth`, `Multi-Step` interactive table, `Voltage/Current Noise`, `DC Current`), 12 Digital/Logic blocks (`AND..XNOR`, `Counter8Bit`, `DFlipFlop`, `SRLatch`, `MUX`, `DeadTime`), and 10 Math/Control blocks (`Subtract`, `Multiply`, `Divide`, `Differentiator`, `Limiter`, `Abs`, `MinMax`, `Sqrt`, `LowPassFilter`).
+- **Critical Report #6 Fixes:** Fixed `ACSource + VoltageProbe` false `FLOATING_NODE` linter error and fixed SIMVIEW Minimize (`_`) white screen crash.
+- Full history: see [**CHANGELOG.md**](CHANGELOG.md).
 
 ---
 
-## Key Features (v1.0.0)
+## Key Features (v1.1.0)
 
 - **Headless Rust MNA Solver (`crates/esim-core`):** Transient `TR-BDF2` / `Backward Euler`, Dynamic Bitset LU Matrix Cache, `t = 0` Operating Point IC, exact zero-crossing `EventQueue`, and 0 V Ammeter `CurrentProbe` + `DiffVoltageProbe`.
 - **Power Electronics, Motor Drives & Control:** DC/AC/`PulseVoltageSource`, R/L/C, MOSFET/IGBT/Diode with Electrical High-Z Gate, `Transformer`, `PMSM` / `InductionMotor` / `BLDC` ($dq0$), `PLL`, `ClarkePark`, `InvPark`, `PI`, `PWM`, and safe expression **`CustomBlock`**.
@@ -110,6 +111,17 @@ python scripts/test_mcp_server.py
 # Start MCP server over stdio:
 python scripts/esim_mcp_server.py
 ```
+
+---
+
+## Disclaimer & Limitation of Liability
+
+**OpenESIM** is an independent, community-driven open-source project provided strictly **"AS IS"** and **"AS AVAILABLE"**, without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, accuracy, or non-infringement.
+
+- **Early-Stage Software:** OpenESIM is under active development and may contain bugs, numerical inaccuracies, or incomplete physical models. Simulation waveforms, FFT/THD metrics, thermal/loss estimates ($P_{cond}, P_{sw}, T_j, \eta\%$), and MCU SIL outputs are **not certified** and must not be relied upon as sole engineering verification.
+- **Not for Industrial or Safety-Critical Use:** This software is **NOT recommended** for industrial production, commercial product sign-off, high-voltage/power-grid protection, automotive, aerospace, medical, or any safety-critical / life-safety applications. It is intended strictly for educational, academic, experimental, and prototyping purposes.
+- **No Legal Responsibility / Limitation of Liability:** In no event shall the authors, maintainers, or copyright holders be liable for any claim, damages, or other legal liability—whether in an action of contract, tort (including negligence), or otherwise—arising from, out of, or in connection with the software or the use or other dealings in the software, including but not limited to physical hardware damage, electrical hazards, fire, personal injury, data loss, or financial loss.
+- **User Responsibility:** You assume **100% of the risk** when using OpenESIM. Always independently verify circuit designs, component ratings, thermal margins, and safety protections using certified tools and standard engineering practices before building, testing, or energizing any physical hardware.
 
 ---
 

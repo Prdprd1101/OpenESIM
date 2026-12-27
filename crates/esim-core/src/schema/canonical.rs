@@ -23,6 +23,28 @@ fn is_ui_only_type(comp_type: &str) -> bool {
             | "ClarkePark"
             | "InvPark"
             | "CustomBlock"
+            | "Add"
+            | "Subtract"
+            | "Multiply"
+            | "Divide"
+            | "Differentiator"
+            | "Limiter"
+            | "Abs"
+            | "MinMax"
+            | "Sqrt"
+            | "LowPassFilter"
+            | "AndGate"
+            | "OrGate"
+            | "XorGate"
+            | "NotGate"
+            | "NandGate"
+            | "NorGate"
+            | "XnorGate"
+            | "Counter8Bit"
+            | "DFlipFlop"
+            | "SRLatch"
+            | "Multiplexer"
+            | "DeadTime"
             | "MCU"
     )
 }
@@ -198,6 +220,25 @@ impl CircuitFile {
                     if let Some(v_th) = comp.param_f64(&["v_th", "Vth", "vth", "v_gs_th"]) {
                         params.insert("v_th".to_string(), ParamValue::Number(v_th));
                     }
+                    // Preserve Model Level 2 parameters for switches/MOSFET/IGBT
+                    for k in [
+                        "model_level",
+                        "r_snubber",
+                        "v_ce_sat",
+                        "v_f_body",
+                        "v_f_diode",
+                        "c_iss",
+                        "c_oss",
+                        "c_rss",
+                        "t_on",
+                        "t_off",
+                        "t_tail",
+                        "r_on_tempco",
+                    ] {
+                        if let Some(v) = comp.param_f64(&[k]) {
+                            params.insert(k.to_string(), ParamValue::Number(v));
+                        }
+                    }
 
                     core_electrical.push(ElectricalComponent {
                         id: comp.id.clone(),
@@ -271,7 +312,7 @@ impl CircuitFile {
                         params,
                     });
                 }
-                "PulseVoltageSource" => {
+                "PulseVoltageSource" | "SquareVoltageSource" => {
                     let mapped_nodes: Vec<String> = comp.nodes.iter().take(2).cloned().collect();
                     let mut params = BTreeMap::new();
                     params.insert(
@@ -297,10 +338,11 @@ impl CircuitFile {
                         "duty".to_string(),
                         ParamValue::Number(comp.param_f64(&["duty", "Duty"]).unwrap_or(0.5)),
                     );
-                    params.insert(
-                        "phase".to_string(),
-                        ParamValue::Number(comp.param_f64(&["phase", "Phase"]).unwrap_or(0.0)),
-                    );
+                    let phase = comp
+                        .param_f64(&["phase", "Phase"])
+                        .or_else(|| comp.param_f64(&["delay", "Delay"]).map(|d| -d))
+                        .unwrap_or(0.0);
+                    params.insert("phase".to_string(), ParamValue::Number(phase));
                     core_electrical.push(ElectricalComponent {
                         id: comp.id.clone(),
                         comp_type: "PulseVoltageSource".to_string(),
@@ -314,6 +356,11 @@ impl CircuitFile {
                     let mut params = BTreeMap::new();
                     if let Some(r) = comp.param_f64(&["r", "R"]) {
                         params.insert("r".to_string(), ParamValue::Number(r));
+                    }
+                    for k in ["model_level", "tempco", "r_th", "t_amb"] {
+                        if let Some(v) = comp.param_f64(&[k]) {
+                            params.insert(k.to_string(), ParamValue::Number(v));
+                        }
                     }
                     core_electrical.push(ElectricalComponent {
                         id: comp.id.clone(),
@@ -329,8 +376,13 @@ impl CircuitFile {
                     if let Some(l) = comp.param_f64(&["l", "L"]) {
                         params.insert("l".to_string(), ParamValue::Number(l));
                     }
-                    if let Some(i_init) = comp.param_f64(&["i_init", "I_init"]) {
+                    if let Some(i_init) = comp.param_f64(&["i_init", "I_init", "i_0", "I_0"]) {
                         params.insert("i_init".to_string(), ParamValue::Number(i_init));
+                    }
+                    for k in ["model_level", "dcr", "i_sat", "c_p", "core_loss_k"] {
+                        if let Some(v) = comp.param_f64(&[k]) {
+                            params.insert(k.to_string(), ParamValue::Number(v));
+                        }
                     }
                     core_electrical.push(ElectricalComponent {
                         id: comp.id.clone(),
@@ -346,8 +398,13 @@ impl CircuitFile {
                     if let Some(c) = comp.param_f64(&["c", "C"]) {
                         params.insert("c".to_string(), ParamValue::Number(c));
                     }
-                    if let Some(v_init) = comp.param_f64(&["v_init", "V_init"]) {
+                    if let Some(v_init) = comp.param_f64(&["v_init", "V_init", "v_0", "V_0"]) {
                         params.insert("v_init".to_string(), ParamValue::Number(v_init));
+                    }
+                    for k in ["model_level", "esr", "esl", "r_leak", "dc_bias_k"] {
+                        if let Some(v) = comp.param_f64(&[k]) {
+                            params.insert(k.to_string(), ParamValue::Number(v));
+                        }
                     }
                     core_electrical.push(ElectricalComponent {
                         id: comp.id.clone(),
@@ -355,6 +412,31 @@ impl CircuitFile {
                         nodes: mapped_nodes,
                         gate: None,
                         params,
+                    });
+                }
+                "IsolatedGround" | "GNDn" => {
+                    let net_node = comp
+                        .nodes
+                        .first()
+                        .cloned()
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| comp.param_str(&["net", "Net"]).map(ToString::to_string))
+                        .unwrap_or_else(|| "gnd1".to_string());
+                    core_electrical.push(ElectricalComponent {
+                        id: comp.id.clone(),
+                        comp_type: "IsolatedGround".to_string(),
+                        nodes: vec![net_node],
+                        gate: None,
+                        params: comp.params.clone(),
+                    });
+                }
+                "SCR" | "Thyristor" => {
+                    core_electrical.push(ElectricalComponent {
+                        id: comp.id.clone(),
+                        comp_type: "Thyristor".to_string(),
+                        nodes: comp.nodes.clone(),
+                        gate: comp.gate.clone(),
+                        params: comp.params.clone(),
                     });
                 }
                 "Ground" => {
@@ -403,7 +485,14 @@ impl CircuitFile {
             .map(|c| {
                 let norm_type = match c.block_type.as_str() {
                     "Const" | "Constant" => "Constant",
-                    "Sum" | "Adder" => "Sum",
+                    "Sum" | "Adder" | "Add" => "Sum",
+                    "Subtract" | "Sub" => "Subtract",
+                    "Multiply" | "Mul" => "Multiply",
+                    "Divide" | "Div" => "Divide",
+                    "Differentiator" | "Diff" => "Differentiator",
+                    "Limiter" | "Clamp" | "Saturation" => "Limiter",
+                    "LowPassFilter" | "LPF" => "LowPassFilter",
+                    "Multiplexer" | "Mux" => "Multiplexer",
                     "Gain" => "Gain",
                     "Integrator" | "Int" => "Integrator",
                     "PI" | "PIController" => "PI",

@@ -301,7 +301,7 @@ export function renderSchematic(
       ctx.font = "8px Consolas, monospace";
       ctx.fillText(matchingMcu.board.startsWith("stm32") ? "STM32" : "Arduino", 0, 7);
     } else {
-      drawComponentSymbol(ctx, comp.type, symColors, comp.id);
+      drawComponentSymbol(ctx, comp.type, symColors, comp.id, comp.params);
     }
     ctx.restore();
 

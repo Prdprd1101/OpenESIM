@@ -45,10 +45,15 @@ export const LibraryBrowser: React.FC<LibraryBrowserProps> = ({
   const [tab, setTab] = useState<"symbols" | "parts">("symbols");
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState<Record<LibraryCategory, boolean>>({
-    Power: false,
+    Passive: false,
+    Switches: false,
+    "Active & Semiconductors": false,
     Sources: false,
-    Control: false,
-    Other: false,
+    "Math & Control": false,
+    "Digital & Logic": false,
+    Motors: false,
+    "Probes & Ground": false,
+    "MCU & System": false,
   });
 
   if (!open) return null;

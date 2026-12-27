@@ -1,11 +1,17 @@
 //! Control Blocks & Topological Sort Execution Engine (Phase 2).
 
 pub mod blocks;
+pub mod digital_math;
 pub mod expr;
 
 use crate::controls::blocks::{
     ClarkeParkBlock, ComparatorBlock, ConstantBlock, CustomBlock, GainBlock, IntegratorBlock,
     InvParkBlock, PiBlock, PllBlock, PwmBlock, SineSourceBlock, SumBlock,
+};
+use crate::controls::digital_math::{
+    BinaryMathBlock, BinaryMathOp, Counter8BitBlock, DFlipFlopBlock, DeadTimeBlock,
+    DifferentiatorBlock, LimiterBlock, LogicGateBlock, LogicGateKind, LowPassFilterBlock,
+    MultiplexerBlock, SrLatchBlock, UnaryMathBlock, UnaryMathOp,
 };
 use crate::schema::ControlBlockDef;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -86,7 +92,39 @@ impl ControlGraph {
         for (idx, def) in defs.iter().enumerate() {
             let block: Box<dyn ControlBlock> = match def.block_type.as_str() {
                 "Constant" | "Const" => Box::new(ConstantBlock::from_def(def)),
-                "Sum" | "Adder" => Box::new(SumBlock::from_def(def)),
+                "Sum" | "Adder" | "Add" => Box::new(SumBlock::from_def(def)),
+                "Subtract" | "Sub" => Box::new(BinaryMathBlock::from_def(def, BinaryMathOp::Subtract)),
+                "Multiply" | "Mul" => Box::new(BinaryMathBlock::from_def(def, BinaryMathOp::Multiply)),
+                "Divide" | "Div" => Box::new(BinaryMathBlock::from_def(def, BinaryMathOp::Divide)),
+                "Abs" => Box::new(UnaryMathBlock::from_def(def, UnaryMathOp::Abs)),
+                "Sqrt" => Box::new(UnaryMathBlock::from_def(def, UnaryMathOp::Sqrt)),
+                "MinMax" => {
+                    let is_min = def
+                        .param_str(&["mode", "Mode"])
+                        .map(|m| m.trim().eq_ignore_ascii_case("min"))
+                        .unwrap_or(false);
+                    let op = if is_min {
+                        BinaryMathOp::Min
+                    } else {
+                        BinaryMathOp::Max
+                    };
+                    Box::new(BinaryMathBlock::from_def(def, op))
+                }
+                "Limiter" | "Clamp" | "Saturation" => Box::new(LimiterBlock::from_def(def)),
+                "Differentiator" | "Diff" => Box::new(DifferentiatorBlock::from_def(def)),
+                "LowPassFilter" | "LPF" => Box::new(LowPassFilterBlock::from_def(def)),
+                "AndGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::And)),
+                "OrGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::Or)),
+                "XorGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::Xor)),
+                "NotGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::Not)),
+                "NandGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::Nand)),
+                "NorGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::Nor)),
+                "XnorGate" => Box::new(LogicGateBlock::from_def(def, LogicGateKind::Xnor)),
+                "Counter8Bit" => Box::new(Counter8BitBlock::from_def(def)),
+                "DFlipFlop" => Box::new(DFlipFlopBlock::from_def(def)),
+                "SRLatch" => Box::new(SrLatchBlock::from_def(def)),
+                "Multiplexer" | "Mux" => Box::new(MultiplexerBlock::from_def(def)),
+                "DeadTime" => Box::new(DeadTimeBlock::from_def(def)),
                 "Gain" => Box::new(GainBlock::from_def(def)),
                 "Integrator" | "Int" => Box::new(IntegratorBlock::from_def(def)),
                 "PI" | "PIController" => Box::new(PiBlock::from_def(def)),
@@ -295,6 +333,42 @@ mod tests {
     }
 
     #[test]
+    fn test_sum_block_no_double_negation_with_prefix_and_signs_param() {
+        let mut params_both = BTreeMap::new();
+        params_both.insert("signs".to_string(), ParamValue::Text("+-".to_string()));
+        let sum_both = ControlBlockDef {
+            id: "SUM_BOTH".to_string(),
+            block_type: "Sum".to_string(),
+            inputs: vec!["one".to_string(), "-hi".to_string()],
+            out: "lo_both".to_string(),
+            params: params_both.clone(),
+        };
+        let sum_param_only = ControlBlockDef {
+            id: "SUM_PARAM".to_string(),
+            block_type: "Sum".to_string(),
+            inputs: vec!["one".to_string(), "hi".to_string()],
+            out: "lo_param".to_string(),
+            params: params_both,
+        };
+        let sum_prefix_only = ControlBlockDef {
+            id: "SUM_PREFIX".to_string(),
+            block_type: "Sum".to_string(),
+            inputs: vec!["one".to_string(), "-hi".to_string()],
+            out: "lo_prefix".to_string(),
+            params: BTreeMap::new(),
+        };
+        let mut graph =
+            ControlGraph::from_defs(&[sum_both, sum_param_only, sum_prefix_only]).unwrap();
+        let mut sigs = HashMap::new();
+        sigs.insert("one".to_string(), 1.0);
+        sigs.insert("hi".to_string(), 1.0);
+        graph.evaluate_step(&mut sigs, 1e-6, 0.0);
+        assert!((sigs["lo_both"] - 0.0).abs() < 1e-12, "got {}", sigs["lo_both"]);
+        assert!((sigs["lo_param"] - 0.0).abs() < 1e-12, "got {}", sigs["lo_param"]);
+        assert!((sigs["lo_prefix"] - 0.0).abs() < 1e-12, "got {}", sigs["lo_prefix"]);
+    }
+
+    #[test]
     fn test_algebraic_loop_detected() {
         // A -> B -> A with no Integrator/Delay
         let defs = vec![
@@ -479,5 +553,92 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_v1_1_logic_gates_counter_and_math_blocks() {
+        let defs = vec![
+            def("A", "Constant", &[], "a", &[("value", 1.0)]),
+            def("B", "Constant", &[], "b", &[("value", 0.0)]),
+            def("G_AND", "AndGate", &["a", "b"], "y_and", &[]),
+            def("G_OR", "OrGate", &["a", "b"], "y_or", &[]),
+            def("G_XOR", "XorGate", &["a", "b"], "y_xor", &[]),
+            def("G_NOT", "NotGate", &["a"], "y_not", &[]),
+            def("G_NAND", "NandGate", &["a", "b"], "y_nand", &[]),
+            def("G_NOR", "NorGate", &["a", "b"], "y_nor", &[]),
+            def("G_XNOR", "XnorGate", &["a", "b"], "y_xnor", &[]),
+            def("MUX1", "Multiplexer", &["a", "b", "a"], "y_mux", &[]),
+            def("X1", "Constant", &[], "x1", &[("value", 9.0)]),
+            def("X2", "Constant", &[], "x2", &[("value", -4.0)]),
+            def("M_ADD", "Add", &["x1", "x2"], "y_add", &[]),
+            def("M_SUB", "Subtract", &["x1", "x2"], "y_sub", &[]),
+            def("M_MUL", "Multiply", &["x1", "x2"], "y_mul", &[]),
+            def("M_DIV", "Divide", &["x1", "x2"], "y_div", &[]),
+            def("M_ABS", "Abs", &["x2"], "y_abs", &[]),
+            def("M_SQRT", "Sqrt", &["x1"], "y_sqrt", &[]),
+            def("M_LIM", "Limiter", &["x1"], "y_lim", &[("min", -5.0), ("max", 5.0)]),
+            def("M_LPF", "LowPassFilter", &["x1"], "y_lpf", &[("fc", 100.0)]),
+            def("M_DIFF", "Differentiator", &["x1"], "y_diff", &[]),
+        ];
+        let mut graph = ControlGraph::from_defs(&defs).unwrap();
+        let mut sigs = HashMap::new();
+        graph.evaluate_step(&mut sigs, 1e-3, 1e-3);
+        assert_eq!(sigs["y_and"], 0.0);
+        assert_eq!(sigs["y_or"], 1.0);
+        assert_eq!(sigs["y_xor"], 1.0);
+        assert_eq!(sigs["y_not"], 0.0);
+        assert_eq!(sigs["y_nand"], 1.0);
+        assert_eq!(sigs["y_nor"], 0.0);
+        assert_eq!(sigs["y_xnor"], 0.0);
+        assert_eq!(sigs["y_mux"], 0.0); // sel=1 -> in1 (b=0)
+        assert!((sigs["y_add"] - 5.0).abs() < 1e-9);
+        assert!((sigs["y_sub"] - 13.0).abs() < 1e-9);
+        assert!((sigs["y_mul"] - (-36.0)).abs() < 1e-9);
+        assert!((sigs["y_div"] - (-2.25)).abs() < 1e-9);
+        assert!((sigs["y_abs"] - 4.0).abs() < 1e-9);
+        assert!((sigs["y_sqrt"] - 3.0).abs() < 1e-9);
+        assert!((sigs["y_lim"] - 5.0).abs() < 1e-9);
+        assert!((sigs["y_lpf"] - 9.0).abs() < 1e-9);
+        assert!(sigs["y_diff"].is_finite());
+
+        // LowPassFilter step response (0 -> 9V): first-order smooth transition
+        let lpf_defs = vec![def("LPF_STEP", "LowPassFilter", &["u"], "y", &[("fc", 100.0)])];
+        let mut lpf_graph = ControlGraph::from_defs(&lpf_defs).unwrap();
+        let mut lpf_sigs = HashMap::new();
+        lpf_sigs.insert("u".into(), 0.0);
+        lpf_graph.evaluate_step(&mut lpf_sigs, 1e-3, 0.0);
+        lpf_sigs.insert("u".into(), 9.0);
+        lpf_graph.evaluate_step(&mut lpf_sigs, 1e-3, 1e-3);
+        assert!(lpf_sigs["y"] > 0.0 && lpf_sigs["y"] < 9.0);
+
+        // Counter8Bit + DFlipFlop + SRLatch + DeadTime sequential test
+        let seq_defs = vec![
+            def("CNT", "Counter8Bit", &["clk", "rst"], "cnt", &[]),
+            def("DFF", "DFlipFlop", &["d", "clk"], "q_dff", &[]),
+            def("SRL", "SRLatch", &["s", "r"], "q_sr", &[]),
+            def("DT", "DeadTime", &["pwm_in"], "pwm_dt", &[("t_dead", 2e-6)]),
+        ];
+        let mut seq_graph = ControlGraph::from_defs(&seq_defs).unwrap();
+        let mut s = HashMap::new();
+        s.insert("rst".into(), 0.0);
+        s.insert("d".into(), 1.0);
+        s.insert("s".into(), 1.0);
+        s.insert("r".into(), 0.0);
+        s.insert("pwm_in".into(), 0.0);
+        // 3 rising clock edges
+        for step in 0..6 {
+            let clk = if step % 2 == 1 { 1.0 } else { 0.0 };
+            s.insert("clk".into(), clk);
+            s.insert("pwm_in".into(), if step >= 1 { 1.0 } else { 0.0 });
+            seq_graph.evaluate_step(&mut s, 1e-6, (step as f64 + 1.0) * 1e-6);
+        }
+        assert_eq!(s["cnt"], 3.0);
+        assert_eq!(s["q_dff"], 1.0);
+        assert_eq!(s["q_sr"], 1.0);
+        assert_eq!(s["pwm_dt"], 1.0); // > 2us after rising edge
+        // Reset counter
+        s.insert("rst".into(), 1.0);
+        seq_graph.evaluate_step(&mut s, 1e-6, 7e-6);
+        assert_eq!(s["cnt"], 0.0);
     }
 }

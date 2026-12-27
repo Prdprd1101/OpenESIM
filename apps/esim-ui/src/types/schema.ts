@@ -1,51 +1,119 @@
 export type ComponentType =
-  | "Ground"
+  // Passive
   | "Resistor"
   | "Inductor"
   | "Capacitor"
-  | "IdealDiode"
+  | "Transformer"
+  // Switches
+  | "IdealSwitch"
   | "MOSFET"
   | "IGBT"
-  | "IdealSwitch"
+  | "Relay"
+  | "Thyristor"
+  | "TRIAC"
+  | "Optocoupler"
+  | "BJT"
+  // Active & Semiconductors
+  | "OpAmp"
+  | "VoltageRegulator"
+  | "IdealDiode"
+  | "ZenerDiode"
+  // Sources
   | "DCSource"
   | "ACSource"
+  | "DCCurrentSource"
+  | "SquareVoltageSource"
   | "PulseVoltageSource"
-  | "PWMGate"
-  | "VoltageProbe"
-  | "DiffVoltageProbe"
-  | "CurrentProbe"
-  | "NetLabel"
+  | "SawtoothVoltageSource"
+  | "MultiStepVoltageSource"
+  | "VoltageNoiseSource"
+  | "CurrentNoiseSource"
+  // Math & Control
   | "Constant"
   | "SineSource"
+  | "Add"
   | "Sum"
+  | "Subtract"
+  | "Multiply"
+  | "Divide"
   | "Gain"
   | "Integrator"
+  | "Differentiator"
   | "PI"
   | "Comparator"
-  | "MCU"
-  | "SimControl"
-  | "PMSM"
-  | "InductionMotor"
-  | "BLDC"
-  | "Transformer"
+  | "PWMGate"
+  | "Limiter"
+  | "Abs"
+  | "MinMax"
+  | "Sqrt"
+  | "LowPassFilter"
   | "PLL"
   | "ClarkePark"
   | "InvPark"
-  | "CustomBlock";
+  | "CustomBlock"
+  // Digital & Logic
+  | "AndGate"
+  | "OrGate"
+  | "XorGate"
+  | "NotGate"
+  | "NandGate"
+  | "NorGate"
+  | "XnorGate"
+  | "Counter8Bit"
+  | "DFlipFlop"
+  | "SRLatch"
+  | "Multiplexer"
+  | "DeadTime"
+  // Motors
+  | "PMSM"
+  | "InductionMotor"
+  | "BLDC"
+  // Probes & Ground
+  | "VoltageProbe"
+  | "DiffVoltageProbe"
+  | "CurrentProbe"
+  | "Ground"
+  | "IsolatedGround"
+  | "NetLabel"
+  // MCU & System
+  | "MCU"
+  | "SimControl";
 
 export const CONTROL_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   "Constant",
   "SineSource",
+  "Add",
   "Sum",
+  "Subtract",
+  "Multiply",
+  "Divide",
   "Gain",
   "Integrator",
+  "Differentiator",
   "PI",
   "Comparator",
   "PWMGate",
+  "Limiter",
+  "Abs",
+  "MinMax",
+  "Sqrt",
+  "LowPassFilter",
   "PLL",
   "ClarkePark",
   "InvPark",
   "CustomBlock",
+  "AndGate",
+  "OrGate",
+  "XorGate",
+  "NotGate",
+  "NandGate",
+  "NorGate",
+  "XnorGate",
+  "Counter8Bit",
+  "DFlipFlop",
+  "SRLatch",
+  "Multiplexer",
+  "DeadTime",
 ]);
 
 export type RotationDeg = 0 | 90 | 180 | 270;

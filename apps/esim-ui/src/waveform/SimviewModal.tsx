@@ -518,22 +518,7 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     ? fileName
     : fileName.replace(".esim.json", ".esim.res");
 
-  if (minimized) {
-    return (
-      <div id="simview-min-bar">
-        <span className="sv-min-title">SIMVIEW — {resTitle}</span>
-        <div className="sv-min-actions">
-          <button type="button" className="cad-btn primary" onClick={onToggleMinimize}>
-            Restore
-          </button>
-          <button type="button" className="cad-btn" onClick={onClose} data-tooltip="Close SIMVIEW">
-            ×
-          </button>
-        </div>
-      </div>
-    );
-  }
-
+  // Rules of Hooks (Report #6 fix): ALL hooks MUST run before any conditional return (`if (minimized)`).
   const measureRows = useMemo(
     () =>
       displayedSignals.map((name) => {
@@ -592,6 +577,22 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
       }),
     [displayedSignals, signals, activeChunks, fftMap, windowMetrics, initialMetrics, x1Norm, x2Norm],
   );
+
+  if (minimized) {
+    return (
+      <div id="simview-min-bar">
+        <span className="sv-min-title">SIMVIEW — {resTitle}</span>
+        <div className="sv-min-actions">
+          <button type="button" className="cad-btn primary" onClick={onToggleMinimize}>
+            Restore
+          </button>
+          <button type="button" className="cad-btn" onClick={onClose} data-tooltip="Close SIMVIEW">
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const winClass =
     mode === "maximized" ? "open maximized" : mode === "split" ? "open split-mode" : "open";

@@ -217,6 +217,21 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     usedNames.add("gnd");
   }
 
+  // IsolatedGround (GNDn): keep separate named reference net (never merged into "gnd")
+  for (const comp of circuit.electrical) {
+    if (comp.type === "IsolatedGround") {
+      const keys = compPinKeys.get(comp.id) ?? [];
+      if (keys[0]) {
+        const netName = String(comp.params.net ?? "gnd1").trim() || "gnd1";
+        const root = uf.find(keys[0]);
+        if (!rootNames.has(root)) {
+          rootNames.set(root, netName);
+          usedNames.add(netName);
+        }
+      }
+    }
+  }
+
   for (const [labelName, keys] of labelGroups.entries()) {
     if (keys.length === 0) continue;
     const root = uf.find(keys[0]);
@@ -400,16 +415,41 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
         applySumSign(nodes[1] ?? "", signs[1]),
       ].filter(Boolean);
       outSignal = nodes[2] ?? `${comp.id.toLowerCase()}_out`;
-    } else if (comp.type === "Comparator" || comp.type === "CustomBlock") {
+    } else if (
+      comp.type === "Comparator" ||
+      comp.type === "CustomBlock" ||
+      comp.type === "Add" ||
+      comp.type === "Subtract" ||
+      comp.type === "Multiply" ||
+      comp.type === "Divide" ||
+      comp.type === "MinMax" ||
+      comp.type === "AndGate" ||
+      comp.type === "OrGate" ||
+      comp.type === "XorGate" ||
+      comp.type === "NandGate" ||
+      comp.type === "NorGate" ||
+      comp.type === "XnorGate" ||
+      comp.type === "Counter8Bit" ||
+      comp.type === "SRLatch"
+    ) {
       inSignals = [nodes[0] ?? "", nodes[1] ?? ""].filter(Boolean);
       outSignal = nodes[2] ?? `${comp.id.toLowerCase()}_out`;
+    } else if (comp.type === "DFlipFlop" || comp.type === "Multiplexer") {
+      inSignals = [nodes[0] ?? "", nodes[1] ?? "", nodes[2] ?? ""].filter(Boolean);
+      outSignal = nodes[3] ?? `${comp.id.toLowerCase()}_out`;
     } else if (comp.type === "PWMGate") {
       inSignals = nodes[0] ? [nodes[0]] : [];
       outSignal = nodes[1] ?? `${comp.id.toLowerCase()}_out`;
     } else {
-      // Gain, Integrator, PI: [in(-20,0), out(20,0)]
+      // Gain, Integrator, Differentiator, PI, Limiter, Abs, Sqrt, LowPassFilter, NotGate, DeadTime
       inSignals = nodes[0] ? [nodes[0]] : [];
       outSignal = nodes[1] ?? `${comp.id.toLowerCase()}_out`;
+    }
+
+    const controlParams = { ...comp.params };
+    if (comp.type === "Sum") {
+      delete controlParams.signs;
+      delete controlParams.Signs;
     }
 
     controls.push({
@@ -417,7 +457,7 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
       type: blockType,
       in: inSignals,
       out: outSignal,
-      params: { ...comp.params },
+      params: controlParams,
     });
   }
 

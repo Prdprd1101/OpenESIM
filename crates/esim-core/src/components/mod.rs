@@ -1,5 +1,6 @@
 //! Native Rust Component Trait and Electrical Models (Phase 2: Backward Euler + TR-BDF2).
 
+pub mod active;
 pub mod motors;
 pub mod passive;
 pub mod sources;

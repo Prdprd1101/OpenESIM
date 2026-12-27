@@ -52,12 +52,17 @@ impl SumBlock {
         let sign_chars: Vec<char> = signs_str.chars().collect();
         let mut signs = Vec::with_capacity(def.inputs.len());
         for (i, raw) in def.inputs.iter().enumerate() {
-            let (prefix_sign, _) = strip_signal_sign(raw);
-            let param_sign = match sign_chars.get(i) {
-                Some('-') => -1.0,
-                _ => 1.0,
+            let trimmed = raw.trim();
+            let has_explicit_prefix = trimmed.starts_with('-') || trimmed.starts_with('+');
+            let sign = if has_explicit_prefix {
+                strip_signal_sign(trimmed).0
+            } else {
+                match sign_chars.get(i) {
+                    Some('-') => -1.0,
+                    _ => 1.0,
+                }
             };
-            signs.push(prefix_sign * param_sign);
+            signs.push(sign);
         }
         Self {
             id: def.id.clone(),

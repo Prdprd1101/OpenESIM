@@ -134,12 +134,19 @@ pub fn analyze_thermal(
     let i_end = n - 1;
     let total_dt = (result.time[i_end] - result.time[i_start]).max(1e-12);
 
-    // 1. Compute average input power P_in from DCSource, ACSource & PulseVoltageSource components
+    // 1. Compute average input power P_in from voltage sources
     let mut p_in_w = 0.0_f64;
     for comp in &circuit.electrical {
         if matches!(
             comp.comp_type.as_str(),
-            "DCSource" | "ACSource" | "ACVoltageSource" | "PulseVoltageSource"
+            "DCSource"
+                | "ACSource"
+                | "ACVoltageSource"
+                | "PulseVoltageSource"
+                | "SquareVoltageSource"
+                | "SawtoothVoltageSource"
+                | "MultiStepVoltageSource"
+                | "VoltageNoiseSource"
         ) && comp.nodes.len() >= 2
         {
             let i_key = format!("{}.i", comp.id);
@@ -181,13 +188,56 @@ pub fn analyze_thermal(
     for comp in &circuit.electrical {
         let is_switch = matches!(comp.comp_type.as_str(), "MOSFET" | "IGBT" | "IdealSwitch");
         let is_diode = comp.comp_type == "IdealDiode";
-        if !is_switch && !is_diode {
+        let is_l2_inductor = comp.comp_type == "Inductor"
+            && comp.param_f64(&["model_level"]).unwrap_or(1.0) >= 1.5
+            && (comp.param_f64(&["dcr"]).unwrap_or(0.0) > 0.0
+                || comp.param_f64(&["core_loss_k"]).unwrap_or(0.0) > 0.0);
+        if !is_switch && !is_diode && !is_l2_inductor {
             continue;
         }
         let i_key = format!("{}.i", comp.id);
         let Some(i_vec) = result.signals.get(&i_key) else {
             continue;
         };
+
+        if is_l2_inductor {
+            let dcr = comp.param_f64(&["dcr"]).unwrap_or(0.0).max(0.0);
+            let core_k = comp.param_f64(&["core_loss_k"]).unwrap_or(0.0).max(0.0);
+            let mut cond_e = 0.0_f64;
+            let mut core_e = 0.0_f64;
+            for k in i_start..i_end {
+                let dt = result.time[k + 1] - result.time[k];
+                if dt <= 0.0 {
+                    continue;
+                }
+                let i0 = i_vec.get(k).copied().unwrap_or(0.0) as f64;
+                let i1 = i_vec.get(k + 1).copied().unwrap_or(0.0) as f64;
+                cond_e += 0.5 * (i0 * i0 + i1 * i1) * dcr * dt;
+                let di_dt = (i1 - i0) / dt;
+                core_e += core_k * di_dt * di_dt * 1e-6 * dt;
+            }
+            let p_cond_w = cond_e / total_dt;
+            let p_sw_w = core_e / total_dt;
+            let p_total_w = p_cond_w + p_sw_w;
+            let t_amb = comp.param_f64(&["t_amb"]).unwrap_or(25.0);
+            let r_th = comp.param_f64(&["r_th"]).unwrap_or(20.0);
+            let t_j_max = comp.param_f64(&["t_j_max"]).unwrap_or(130.0);
+            let t_j = t_amb + p_total_w * r_th;
+            total_loss_w += p_total_w;
+            devices.push(DeviceThermalReport {
+                id: comp.id.clone(),
+                comp_type: comp.comp_type.clone(),
+                part_id: None,
+                p_cond_w,
+                p_sw_w,
+                p_total_w,
+                t_ambient_c: t_amb,
+                t_junction_c: t_j,
+                t_j_max_c: t_j_max,
+                over_temp: t_j > t_j_max,
+            });
+            continue;
+        }
 
         let part_id = comp
             .param_str(&["part_id", "partId", "PartId"])

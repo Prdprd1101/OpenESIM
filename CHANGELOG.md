@@ -2,6 +2,25 @@
 
 All notable changes to **OpenESIM** are documented in this file.
 
+## [1.1.0] - 2026-12-26
+
+Major component library expansion, **Model Level 1/2 (Ideal vs Real Physics)**, 9-category full-name Library Browser, and critical Report #6 fixes.
+
+### Added
+- **9-Category Full-Name Component Library (`apps/esim-ui` + `crates/esim-core`):**
+  - Reorganized Library Browser into 9 clear categories (`Passive`, `Switches`, `Active & Semiconductors`, `Sources`, `Math & Control`, `Digital & Logic`, `Motors`, `Probes & Ground`, `MCU & System`) with full descriptive component names.
+- **Model Level 1 / Level 2 (Pure Physics — No Rating Warnings):**
+  - `Level 1: Ideal` (default) vs `Level 2: Real (Physics)` for `Resistor` (self-heating `tempco`, `r_th`, `t_amb`), `Capacitor` (`esr`, `esl`, `r_leak`, `dc_bias_k`), `Inductor` (`dcr`, nonlinear saturation `i_sat`, `c_p`, `core_loss_k`), `IdealSwitch`/`MOSFET`/`IGBT` (`r_snubber`, `v_ce_sat`, `v_f_body`, `c_oss`), `Relay`, `Thyristor`, `TRIAC`, and `BJT`.
+- **7-Group Component Expansion (Native Desktop, CLI & WebAssembly):**
+  - **Active & Semiconductors:** `Relay`, `Thyristor` (`SCR`), `TRIAC`, `Optocoupler` (galvanic isolation), `BJT` (`NPN`/`PNP`), `OpAmp` (finite gain + rail clamp), `VoltageRegulator`, `ZenerDiode`, and `IsolatedGround` (`GNDn` with `1 GΩ` isolation bleed).
+  - **6 New Sources:** `SquareVoltageSource` (alias `PulseVoltageSource`), `SawtoothVoltageSource` (`full`/`half` + `duty`), `MultiStepVoltageSource` (interactive `+ Add Step` table), `VoltageNoiseSource`, `CurrentNoiseSource`, and `DCCurrentSource`.
+  - **Digital & Logic (12 blocks):** `AndGate`, `OrGate`, `XorGate`, `NotGate`, `NandGate`, `NorGate`, `XnorGate`, `Counter8Bit`, `DFlipFlop`, `SRLatch`, `Multiplexer`, `DeadTime`.
+  - **Math & Control (10 new blocks):** `Add` (alias `Sum`), `Subtract`, `Multiply`, `Divide`, `Differentiator`, `Limiter`, `Abs`, `MinMax`, `Sqrt`, `LowPassFilter`.
+
+### Fixed (Report #6)
+- **AC Source + Voltage Probe Linter (`crates/esim-core/src/linter.rs`):** Fixed false `FLOATING_NODE` error when measuring a standalone Voltage Source (`ACSource`, `DCSource`, etc.) directly with a `VoltageProbe` / `DiffVoltageProbe`.
+- **SIMVIEW Minimize White Screen (`apps/esim-ui/src/waveform/SimviewModal.tsx`):** Fixed React Rules of Hooks crash (`measureRows` `useMemo` moved before `if (minimized)` return) so minimizing and restoring SIMVIEW works cleanly without blanking the screen.
+
 ## [1.0.0] - 2026-12-25
 
 First stable official release of **OpenESIM** — Cross-platform Power Electronics, Motor Drives, Thermal Analysis, MCU SIL, WebAssembly & MCP AI Agent Simulator (`Apache-2.0 OR MIT`).

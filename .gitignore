@@ -15,8 +15,9 @@ node_modules/
 __pycache__/
 *.py[cod]
 
-# Internal working notes & QA drafts (excluded from public repo)
+# Internal working notes, QA drafts & local marketing videos (excluded from public repo)
 Note/
+video/
 
 # OS & logs
 .DS_Store

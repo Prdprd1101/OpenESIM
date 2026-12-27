@@ -338,6 +338,45 @@ impl MnaSystem {
         }
     }
 
+    /// Stamp a Voltage-Controlled Voltage Source (VCVS) with output resistance `r_out`:
+    /// `(v(out_p) - v(out_n)) - gain * (v(ctrl_p) - v(ctrl_n)) + r_out * i_branch = 0`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stamp_vcvs(
+        &mut self,
+        out_p: Option<usize>,
+        out_n: Option<usize>,
+        ctrl_p: Option<usize>,
+        ctrl_n: Option<usize>,
+        branch_idx: usize,
+        gain: f64,
+        r_out: f64,
+    ) {
+        let row = self.num_nodes + branch_idx;
+        if let Some(p) = out_p {
+            self.add_a(p, row, 1.0);
+            self.add_a(row, p, 1.0);
+        }
+        if let Some(n) = out_n {
+            self.add_a(n, row, -1.0);
+            self.add_a(row, n, -1.0);
+        }
+        if let Some(cp) = ctrl_p {
+            self.add_a(row, cp, -gain);
+        }
+        if let Some(cn) = ctrl_n {
+            self.add_a(row, cn, gain);
+        }
+        if r_out != 0.0 {
+            self.add_a(row, row, r_out);
+        }
+    }
+
+    /// Add constant RHS voltage value to an MNA branch row (e.g. OpAmp saturated rail).
+    pub fn stamp_branch_rhs(&mut self, branch_idx: usize, v: f64) {
+        let row = self.num_nodes + branch_idx;
+        self.add_z(row, v);
+    }
+
     /// Factorize `A` into `P * A = L * U` with partial pivoting.
     pub fn factorize(&self) -> Result<LuFactorization, SolverError> {
         let n = self.dim;

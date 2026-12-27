@@ -1,6 +1,15 @@
 import type { ComponentType, McuBlock, ParamValue } from "../types/schema";
 
-export type LibraryCategory = "Power" | "Sources" | "Control" | "Other";
+export type LibraryCategory =
+  | "Passive"
+  | "Switches"
+  | "Active & Semiconductors"
+  | "Sources"
+  | "Math & Control"
+  | "Digital & Logic"
+  | "Motors"
+  | "Probes & Ground"
+  | "MCU & System";
 
 export interface PinDef {
   name: string;
@@ -20,21 +29,13 @@ export interface SymbolMeta {
 }
 
 export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
-  Ground: {
-    type: "Ground",
-    label: "GND",
-    shortLabel: "GND",
-    prefix: "GND",
-    category: "Other",
-    pins: [{ name: "gnd", x: 0, y: -20 }],
-    defaultParams: {},
-  },
+  // === 1. Passive ===
   Resistor: {
     type: "Resistor",
-    label: "R",
+    label: "Resistor",
     shortLabel: "R",
     prefix: "R",
-    category: "Power",
+    category: "Passive",
     pins: [
       { name: "1", x: 0, y: -40 },
       { name: "2", x: 0, y: 40 },
@@ -44,10 +45,10 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   Inductor: {
     type: "Inductor",
-    label: "L",
+    label: "Inductor",
     shortLabel: "L",
     prefix: "L",
-    category: "Power",
+    category: "Passive",
     pins: [
       { name: "1", x: -40, y: 0 },
       { name: "2", x: 40, y: 0 },
@@ -57,10 +58,10 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   Capacitor: {
     type: "Capacitor",
-    label: "C",
+    label: "Capacitor",
     shortLabel: "C",
     prefix: "C",
-    category: "Power",
+    category: "Passive",
     pins: [
       { name: "1", x: 0, y: -40 },
       { name: "2", x: 0, y: 40 },
@@ -68,24 +69,42 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     defaultParams: { C: "470u" },
     units: { C: "F" },
   },
-  IdealDiode: {
-    type: "IdealDiode",
-    label: "Diode",
-    shortLabel: "Diode",
-    prefix: "D",
-    category: "Power",
+  Transformer: {
+    type: "Transformer",
+    label: "Transformer",
+    shortLabel: "Xfmr",
+    prefix: "T",
+    category: "Passive",
     pins: [
-      { name: "a", x: 0, y: 40 },
-      { name: "k", x: 0, y: -40 },
+      { name: "p1", x: -40, y: -20 },
+      { name: "p2", x: -40, y: 20 },
+      { name: "s1", x: 40, y: -20 },
+      { name: "s2", x: 40, y: 20 },
     ],
-    defaultParams: { Vf: "0.7", Ron: "1m" },
+    defaultParams: { n: "2", lm: "10m", r_pri: "0.1", r_sec: "0.05" },
+    units: { lm: "H", r_pri: "Ω", r_sec: "Ω" },
+  },
+
+  // === 2. Switches ===
+  IdealSwitch: {
+    type: "IdealSwitch",
+    label: "Ideal Switch",
+    shortLabel: "Switch",
+    prefix: "SW",
+    category: "Switches",
+    pins: [
+      { name: "1", x: -40, y: 0 },
+      { name: "2", x: 40, y: 0 },
+      { name: "g", x: 0, y: 20 },
+    ],
+    defaultParams: { Ron: "1m", Roff: "1M" },
   },
   MOSFET: {
     type: "MOSFET",
     label: "MOSFET",
     shortLabel: "MOSFET",
     prefix: "S",
-    category: "Power",
+    category: "Switches",
     pins: [
       { name: "d", x: -40, y: 0 },
       { name: "s", x: 40, y: 0 },
@@ -98,7 +117,7 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     label: "IGBT",
     shortLabel: "IGBT",
     prefix: "Q",
-    category: "Power",
+    category: "Switches",
     pins: [
       { name: "c", x: -40, y: 0 },
       { name: "e", x: 40, y: 0 },
@@ -106,22 +125,139 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     ],
     defaultParams: { Vce_sat: "1.7", Ron: "15m" },
   },
-  IdealSwitch: {
-    type: "IdealSwitch",
-    label: "Switch",
-    shortLabel: "Switch",
-    prefix: "SW",
-    category: "Power",
+  Relay: {
+    type: "Relay",
+    label: "Relay",
+    shortLabel: "Relay",
+    prefix: "RLY",
+    category: "Switches",
     pins: [
-      { name: "1", x: -40, y: 0 },
-      { name: "2", x: 40, y: 0 },
-      { name: "g", x: 0, y: 20 },
+      { name: "coil_p", x: -40, y: -20 },
+      { name: "coil_n", x: -40, y: 20 },
+      { name: "com", x: 40, y: 0 },
+      { name: "no", x: 40, y: -20 },
+      { name: "nc", x: 40, y: 20 },
     ],
-    defaultParams: { Ron: "1m", Roff: "1M" },
+    defaultParams: { v_coil_on: "5", v_coil_off: "2", r_on: "10m", r_off: "10M" },
+    units: { v_coil_on: "V", v_coil_off: "V", r_on: "Ω", r_off: "Ω" },
   },
+  Thyristor: {
+    type: "Thyristor",
+    label: "Thyristor (SCR)",
+    shortLabel: "SCR",
+    prefix: "SCR",
+    category: "Switches",
+    pins: [
+      { name: "anode", x: -40, y: 0 },
+      { name: "cathode", x: 40, y: 0 },
+      { name: "gate", x: 0, y: 20 },
+    ],
+    defaultParams: { v_th: "1.5", i_hold: "10m", r_on: "10m", r_off: "10M" },
+    units: { v_th: "V", i_hold: "A", r_on: "Ω", r_off: "Ω" },
+  },
+  TRIAC: {
+    type: "TRIAC",
+    label: "TRIAC",
+    shortLabel: "TRIAC",
+    prefix: "TRC",
+    category: "Switches",
+    pins: [
+      { name: "mt1", x: -40, y: 0 },
+      { name: "mt2", x: 40, y: 0 },
+      { name: "gate", x: 0, y: 20 },
+    ],
+    defaultParams: { v_th: "1.5", i_hold: "10m", r_on: "10m", r_off: "10M" },
+    units: { v_th: "V", i_hold: "A", r_on: "Ω", r_off: "Ω" },
+  },
+  Optocoupler: {
+    type: "Optocoupler",
+    label: "Optocoupler",
+    shortLabel: "Opto",
+    prefix: "U_OPTO",
+    category: "Switches",
+    pins: [
+      { name: "led_a", x: -40, y: -20 },
+      { name: "led_k", x: -40, y: 20 },
+      { name: "col", x: 40, y: -20 },
+      { name: "emit", x: 40, y: 20 },
+    ],
+    defaultParams: { v_f: "1.2", r_in: "100", ctr: "1.0", r_on: "10", r_off: "10M" },
+    units: { v_f: "V", r_in: "Ω", r_on: "Ω", r_off: "Ω" },
+  },
+  BJT: {
+    type: "BJT",
+    label: "BJT (NPN/PNP)",
+    shortLabel: "BJT",
+    prefix: "Q",
+    category: "Switches",
+    pins: [
+      { name: "collector", x: 20, y: -40 },
+      { name: "base", x: -40, y: 0 },
+      { name: "emitter", x: 20, y: 40 },
+    ],
+    defaultParams: { polarity: "NPN", beta: "100", v_be_on: "0.7", v_ce_sat: "0.2" },
+    units: { v_be_on: "V", v_ce_sat: "V" },
+  },
+
+  // === 3. Active & Semiconductors ===
+  OpAmp: {
+    type: "OpAmp",
+    label: "Op-Amp",
+    shortLabel: "OpAmp",
+    prefix: "U",
+    category: "Active & Semiconductors",
+    pins: [
+      { name: "in_p", x: -40, y: -20 },
+      { name: "in_n", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { gain: "100k", v_sat_pos: "15", v_sat_neg: "-15", r_in: "1M", r_out: "10" },
+    units: { v_sat_pos: "V", v_sat_neg: "V", r_in: "Ω", r_out: "Ω" },
+  },
+  VoltageRegulator: {
+    type: "VoltageRegulator",
+    label: "Voltage Regulator",
+    shortLabel: "VReg",
+    prefix: "REG",
+    category: "Active & Semiconductors",
+    pins: [
+      { name: "in", x: -40, y: 0 },
+      { name: "gnd", x: 0, y: 40 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_out: "5", v_dropout: "1.5", i_limit: "1.5", r_out: "0.05" },
+    units: { v_out: "V", v_dropout: "V", i_limit: "A", r_out: "Ω" },
+  },
+  IdealDiode: {
+    type: "IdealDiode",
+    label: "Diode",
+    shortLabel: "Diode",
+    prefix: "D",
+    category: "Active & Semiconductors",
+    pins: [
+      { name: "a", x: 0, y: 40 },
+      { name: "k", x: 0, y: -40 },
+    ],
+    defaultParams: { Vf: "0.7", Ron: "1m" },
+  },
+  ZenerDiode: {
+    type: "ZenerDiode",
+    label: "Zener Diode",
+    shortLabel: "Zener",
+    prefix: "DZ",
+    category: "Active & Semiconductors",
+    pins: [
+      { name: "anode", x: 0, y: 40 },
+      { name: "cathode", x: 0, y: -40 },
+    ],
+    defaultParams: { v_f: "0.7", v_z: "5.1", r_z: "5", r_on: "10m", r_off: "10M" },
+    units: { v_f: "V", v_z: "V", r_z: "Ω", r_on: "Ω", r_off: "Ω" },
+  },
+
+  // === 4. Sources ===
   DCSource: {
     type: "DCSource",
-    label: "Vdc",
+    label: "DC Voltage Source",
     shortLabel: "Vdc",
     prefix: "V",
     category: "Sources",
@@ -134,7 +270,7 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   ACSource: {
     type: "ACSource",
-    label: "Vac",
+    label: "AC Voltage Source",
     shortLabel: "Vac",
     prefix: "Vac",
     category: "Sources",
@@ -145,9 +281,35 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     defaultParams: { Vpk: "311", Freq: "50", Phase: "0" },
     units: { Vpk: "V", Freq: "Hz", Phase: "deg" },
   },
+  DCCurrentSource: {
+    type: "DCCurrentSource",
+    label: "DC Current Source",
+    shortLabel: "Idc",
+    prefix: "I",
+    category: "Sources",
+    pins: [
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
+    ],
+    defaultParams: { i_dc: "1" },
+    units: { i_dc: "A" },
+  },
+  SquareVoltageSource: {
+    type: "SquareVoltageSource",
+    label: "Square Voltage Source",
+    shortLabel: "Square",
+    prefix: "VSQ",
+    category: "Sources",
+    pins: [
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
+    ],
+    defaultParams: { v_low: "0", v_high: "12", freq: "20k", duty: "0.5", delay: "0" },
+    units: { v_low: "V", v_high: "V", freq: "Hz", delay: "s" },
+  },
   PulseVoltageSource: {
     type: "PulseVoltageSource",
-    label: "Pulse V",
+    label: "Square Voltage Source",
     shortLabel: "Pulse V",
     prefix: "VPULSE",
     category: "Sources",
@@ -158,86 +320,97 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     defaultParams: { v_low: "0", v_high: "12", freq: "20k", duty: "0.5", phase: "0" },
     units: { v_low: "V", v_high: "V", freq: "Hz", phase: "deg" },
   },
-  PWMGate: {
-    type: "PWMGate",
-    label: "PWM",
-    shortLabel: "PWM",
-    prefix: "PWM",
-    category: "Control",
+  SawtoothVoltageSource: {
+    type: "SawtoothVoltageSource",
+    label: "Sawtooth Voltage Source",
+    shortLabel: "Saw",
+    prefix: "VSAW",
+    category: "Sources",
     pins: [
-      { name: "in", x: -20, y: 0 },
-      { name: "out", x: 20, y: 0 },
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
     ],
-    defaultParams: { freq: "20k", carrier_min: "0", carrier_max: "1" },
-    units: { freq: "Hz" },
+    defaultParams: { v_amp: "5", freq: "20k", duty: "1.0", offset: "0", mode: "full" },
+    units: { v_amp: "V", freq: "Hz", offset: "V" },
   },
-  VoltageProbe: {
-    type: "VoltageProbe",
-    label: "V-Probe",
-    shortLabel: "V-Probe",
-    prefix: "VP",
-    category: "Other",
-    pins: [{ name: "p", x: 0, y: 20 }],
-    defaultParams: { Name: "V1" },
-  },
-  DiffVoltageProbe: {
-    type: "DiffVoltageProbe",
-    label: "V-Diff",
-    shortLabel: "V-Diff",
-    prefix: "VD",
-    category: "Other",
+  MultiStepVoltageSource: {
+    type: "MultiStepVoltageSource",
+    label: "Multi-Step Voltage Source",
+    shortLabel: "Step",
+    prefix: "VSTEP",
+    category: "Sources",
     pins: [
-      { name: "+", x: -20, y: 0 },
-      { name: "-", x: 20, y: 0 },
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
     ],
-    defaultParams: { Name: "Vdiff1" },
+    defaultParams: { steps: "0:0, 0.002:12, 0.005:24" },
   },
-  CurrentProbe: {
-    type: "CurrentProbe",
-    label: "I-Probe",
-    shortLabel: "I-Probe",
-    prefix: "IP",
-    category: "Other",
+  VoltageNoiseSource: {
+    type: "VoltageNoiseSource",
+    label: "Voltage Noise Source",
+    shortLabel: "VNoise",
+    prefix: "VN",
+    category: "Sources",
     pins: [
-      { name: "in", x: -20, y: 0 },
-      { name: "out", x: 20, y: 0 },
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
     ],
-    defaultParams: { Name: "I1" },
+    defaultParams: { v_rms: "0.1", seed: "42" },
+    units: { v_rms: "V" },
   },
-  NetLabel: {
-    type: "NetLabel",
-    label: "Label",
-    shortLabel: "Label",
-    prefix: "NET",
-    category: "Other",
-    pins: [{ name: "p", x: 0, y: 0 }],
-    defaultParams: { Net: "" },
+  CurrentNoiseSource: {
+    type: "CurrentNoiseSource",
+    label: "Current Noise Source",
+    shortLabel: "INoise",
+    prefix: "IN",
+    category: "Sources",
+    pins: [
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
+    ],
+    defaultParams: { i_rms: "0.01", seed: "42" },
+    units: { i_rms: "A" },
   },
+
+  // === 5. Math & Control ===
   Constant: {
     type: "Constant",
-    label: "Const",
+    label: "Constant",
     shortLabel: "Const",
     prefix: "C_REF",
-    category: "Control",
+    category: "Math & Control",
     pins: [{ name: "out", x: 20, y: 0 }],
     defaultParams: { value: "12" },
   },
   SineSource: {
     type: "SineSource",
-    label: "Sine",
+    label: "Sine Wave",
     shortLabel: "Sine",
     prefix: "SIN",
-    category: "Control",
+    category: "Math & Control",
     pins: [{ name: "out", x: 20, y: 0 }],
     defaultParams: { amp: "1", freq: "50", phase_deg: "0" },
     units: { freq: "Hz", phase_deg: "deg" },
   },
+  Add: {
+    type: "Add",
+    label: "Add",
+    shortLabel: "Add",
+    prefix: "ADD",
+    category: "Math & Control",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: {},
+  },
   Sum: {
     type: "Sum",
-    label: "Sum",
+    label: "Add",
     shortLabel: "Sum",
     prefix: "SUM",
-    category: "Control",
+    category: "Math & Control",
     pins: [
       { name: "in0", x: -20, y: 0 },
       { name: "in1", x: 0, y: 20 },
@@ -245,12 +418,51 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     ],
     defaultParams: { signs: "+-" },
   },
+  Subtract: {
+    type: "Subtract",
+    label: "Subtract",
+    shortLabel: "Sub",
+    prefix: "SUB",
+    category: "Math & Control",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: {},
+  },
+  Multiply: {
+    type: "Multiply",
+    label: "Multiply",
+    shortLabel: "Mul",
+    prefix: "MUL",
+    category: "Math & Control",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: {},
+  },
+  Divide: {
+    type: "Divide",
+    label: "Divide",
+    shortLabel: "Div",
+    prefix: "DIV",
+    category: "Math & Control",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: {},
+  },
   Gain: {
     type: "Gain",
     label: "Gain",
     shortLabel: "Gain",
     prefix: "K",
-    category: "Control",
+    category: "Math & Control",
     pins: [
       { name: "in", x: -20, y: 0 },
       { name: "out", x: 20, y: 0 },
@@ -259,22 +471,34 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   Integrator: {
     type: "Integrator",
-    label: "Integ",
+    label: "Integrator",
     shortLabel: "Integ",
     prefix: "INT",
-    category: "Control",
+    category: "Math & Control",
     pins: [
       { name: "in", x: -20, y: 0 },
       { name: "out", x: 20, y: 0 },
     ],
     defaultParams: { ki: "100", min: "0", max: "1" },
   },
+  Differentiator: {
+    type: "Differentiator",
+    label: "Differentiator",
+    shortLabel: "d/dt",
+    prefix: "DIFF",
+    category: "Math & Control",
+    pins: [
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: { kd: "1" },
+  },
   PI: {
     type: "PI",
-    label: "PI",
+    label: "PI Controller",
     shortLabel: "PI",
     prefix: "PI",
-    category: "Control",
+    category: "Math & Control",
     pins: [
       { name: "in", x: -20, y: 0 },
       { name: "out", x: 20, y: 0 },
@@ -283,10 +507,10 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   Comparator: {
     type: "Comparator",
-    label: "Comp",
+    label: "Comparator",
     shortLabel: "Comp",
     prefix: "CMP",
-    category: "Control",
+    category: "Math & Control",
     pins: [
       { name: "in+", x: -20, y: -10 },
       { name: "in-", x: -20, y: 10 },
@@ -294,35 +518,305 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     ],
     defaultParams: { v_high: "5", v_low: "0" },
   },
-  MCU: {
-    type: "MCU",
-    label: "MCU",
-    shortLabel: "MCU",
-    prefix: "MCU",
-    category: "Other",
+  PWMGate: {
+    type: "PWMGate",
+    label: "PWM Generator",
+    shortLabel: "PWM",
+    prefix: "PWM",
+    category: "Math & Control",
     pins: [
-      { name: "A0", x: -40, y: -20 },
-      { name: "A1", x: -40, y: 20 },
-      { name: "D9", x: 40, y: -20 },
-      { name: "D10", x: 40, y: 20 },
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
     ],
-    defaultParams: { Board: "Arduino_Uno", File: "buck_pid.cpp" },
+    defaultParams: { freq: "20k", carrier_min: "0", carrier_max: "1" },
+    units: { freq: "Hz" },
   },
-  SimControl: {
-    type: "SimControl",
-    label: "SimCtrl",
-    shortLabel: "SimCtrl",
-    prefix: "SIM",
-    category: "Other",
-    pins: [],
-    defaultParams: { dt: "1u", T_total: "10m", Solver: "tr_bdf2" },
+  Limiter: {
+    type: "Limiter",
+    label: "Limiter",
+    shortLabel: "Lim",
+    prefix: "LIM",
+    category: "Math & Control",
+    pins: [
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: { min: "-1", max: "1" },
   },
+  Abs: {
+    type: "Abs",
+    label: "Abs",
+    shortLabel: "|x|",
+    prefix: "ABS",
+    category: "Math & Control",
+    pins: [
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: {},
+  },
+  MinMax: {
+    type: "MinMax",
+    label: "Min / Max",
+    shortLabel: "MinMax",
+    prefix: "MM",
+    category: "Math & Control",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { mode: "max" },
+  },
+  Sqrt: {
+    type: "Sqrt",
+    label: "Sqrt",
+    shortLabel: "√x",
+    prefix: "SQRT",
+    category: "Math & Control",
+    pins: [
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: {},
+  },
+  LowPassFilter: {
+    type: "LowPassFilter",
+    label: "Low-Pass Filter",
+    shortLabel: "LPF",
+    prefix: "LPF",
+    category: "Math & Control",
+    pins: [
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: { fc: "1k" },
+    units: { fc: "Hz" },
+  },
+  PLL: {
+    type: "PLL",
+    label: "3-Phase PLL",
+    shortLabel: "PLL",
+    prefix: "PLL",
+    category: "Math & Control",
+    pins: [
+      { name: "va", x: -40, y: -20 },
+      { name: "vb", x: -40, y: 0 },
+      { name: "vc", x: -40, y: 20 },
+      { name: "theta_e", x: 40, y: 0 },
+    ],
+    defaultParams: { kp: "50", ki: "1200", f_nom: "50" },
+    units: { f_nom: "Hz" },
+  },
+  ClarkePark: {
+    type: "ClarkePark",
+    label: "Clarke-Park (abc/dq0)",
+    shortLabel: "dq0",
+    prefix: "CP",
+    category: "Math & Control",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 0 },
+      { name: "c", x: -40, y: 20 },
+      { name: "theta", x: 0, y: 40 },
+      { name: "d", x: 40, y: 0 },
+    ],
+    defaultParams: {},
+  },
+  InvPark: {
+    type: "InvPark",
+    label: "Inverse Park (dq0/abc)",
+    shortLabel: "abc",
+    prefix: "IPK",
+    category: "Math & Control",
+    pins: [
+      { name: "d", x: -40, y: -20 },
+      { name: "q", x: -40, y: 20 },
+      { name: "theta", x: 0, y: 40 },
+      { name: "a", x: 40, y: 0 },
+    ],
+    defaultParams: {},
+  },
+  CustomBlock: {
+    type: "CustomBlock",
+    label: "Custom Expression f(x)",
+    shortLabel: "f(x)",
+    prefix: "CB",
+    category: "Math & Control",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { expr: "in0 - in1" },
+  },
+
+  // === 6. Digital & Logic ===
+  AndGate: {
+    type: "AndGate",
+    label: "AND Gate",
+    shortLabel: "AND",
+    prefix: "AND",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  OrGate: {
+    type: "OrGate",
+    label: "OR Gate",
+    shortLabel: "OR",
+    prefix: "OR",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  XorGate: {
+    type: "XorGate",
+    label: "XOR Gate",
+    shortLabel: "XOR",
+    prefix: "XOR",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  NotGate: {
+    type: "NotGate",
+    label: "NOT Gate",
+    shortLabel: "NOT",
+    prefix: "NOT",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  NandGate: {
+    type: "NandGate",
+    label: "NAND Gate",
+    shortLabel: "NAND",
+    prefix: "NAND",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  NorGate: {
+    type: "NorGate",
+    label: "NOR Gate",
+    shortLabel: "NOR",
+    prefix: "NOR",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  XnorGate: {
+    type: "XnorGate",
+    label: "XNOR Gate",
+    shortLabel: "XNOR",
+    prefix: "XNOR",
+    category: "Digital & Logic",
+    pins: [
+      { name: "a", x: -40, y: -20 },
+      { name: "b", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  Counter8Bit: {
+    type: "Counter8Bit",
+    label: "8-Bit Counter",
+    shortLabel: "CNT8",
+    prefix: "CNT",
+    category: "Digital & Logic",
+    pins: [
+      { name: "clk", x: -40, y: -20 },
+      { name: "rst", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  DFlipFlop: {
+    type: "DFlipFlop",
+    label: "D Flip-Flop",
+    shortLabel: "DFF",
+    prefix: "DFF",
+    category: "Digital & Logic",
+    pins: [
+      { name: "d", x: -40, y: -20 },
+      { name: "clk", x: -40, y: 0 },
+      { name: "rst", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  SRLatch: {
+    type: "SRLatch",
+    label: "SR Latch",
+    shortLabel: "SR",
+    prefix: "SR",
+    category: "Digital & Logic",
+    pins: [
+      { name: "s", x: -40, y: -20 },
+      { name: "r", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5", v_high: "1.0" },
+  },
+  Multiplexer: {
+    type: "Multiplexer",
+    label: "Multiplexer",
+    shortLabel: "MUX",
+    prefix: "MUX",
+    category: "Digital & Logic",
+    pins: [
+      { name: "in0", x: -40, y: -20 },
+      { name: "in1", x: -40, y: 0 },
+      { name: "sel", x: -40, y: 20 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_th: "0.5" },
+  },
+  DeadTime: {
+    type: "DeadTime",
+    label: "Dead-Time / Edge Detector",
+    shortLabel: "DeadT",
+    prefix: "DT",
+    category: "Digital & Logic",
+    pins: [
+      { name: "sig", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
+    ],
+    defaultParams: { t_dead: "1u", mode: "both", v_th: "0.5", v_high: "1.0" },
+    units: { t_dead: "s" },
+  },
+
+  // === 7. Motors ===
   PMSM: {
     type: "PMSM",
-    label: "PMSM",
+    label: "PMSM Motor",
     shortLabel: "PMSM",
     prefix: "M",
-    category: "Power",
+    category: "Motors",
     pins: [
       { name: "a", x: -40, y: -20 },
       { name: "b", x: -40, y: 0 },
@@ -342,10 +836,10 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   InductionMotor: {
     type: "InductionMotor",
-    label: "IM (3~)",
+    label: "Induction Motor",
     shortLabel: "IM",
     prefix: "IM",
-    category: "Power",
+    category: "Motors",
     pins: [
       { name: "a", x: -40, y: -20 },
       { name: "b", x: -40, y: 0 },
@@ -366,10 +860,10 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   BLDC: {
     type: "BLDC",
-    label: "BLDC",
+    label: "BLDC Motor",
     shortLabel: "BLDC",
     prefix: "BLDC",
-    category: "Power",
+    category: "Motors",
     pins: [
       { name: "a", x: -40, y: -20 },
       { name: "b", x: -40, y: 0 },
@@ -387,77 +881,92 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     },
     units: { rs: "Ω", ls: "H", t_load: "N·m" },
   },
-  Transformer: {
-    type: "Transformer",
-    label: "Xfmr",
-    shortLabel: "Xfmr",
-    prefix: "T",
-    category: "Power",
-    pins: [
-      { name: "p1", x: -40, y: -20 },
-      { name: "p2", x: -40, y: 20 },
-      { name: "s1", x: 40, y: -20 },
-      { name: "s2", x: 40, y: 20 },
-    ],
-    defaultParams: { n: "2", lm: "10m", r_pri: "0.1", r_sec: "0.05" },
-    units: { lm: "H", r_pri: "Ω", r_sec: "Ω" },
+
+  // === 8. Probes & Ground ===
+  VoltageProbe: {
+    type: "VoltageProbe",
+    label: "Voltage Probe",
+    shortLabel: "V-Probe",
+    prefix: "VP",
+    category: "Probes & Ground",
+    pins: [{ name: "p", x: 0, y: 20 }],
+    defaultParams: { Name: "V1" },
   },
-  PLL: {
-    type: "PLL",
-    label: "3-Ph PLL",
-    shortLabel: "PLL",
-    prefix: "PLL",
-    category: "Control",
+  DiffVoltageProbe: {
+    type: "DiffVoltageProbe",
+    label: "Differential Voltage Probe",
+    shortLabel: "V-Diff",
+    prefix: "VD",
+    category: "Probes & Ground",
     pins: [
-      { name: "va", x: -40, y: -20 },
-      { name: "vb", x: -40, y: 0 },
-      { name: "vc", x: -40, y: 20 },
-      { name: "theta_e", x: 40, y: 0 },
+      { name: "+", x: -20, y: 0 },
+      { name: "-", x: 20, y: 0 },
     ],
-    defaultParams: { kp: "50", ki: "1200", f_nom: "50" },
-    units: { f_nom: "Hz" },
+    defaultParams: { Name: "Vdiff1" },
   },
-  ClarkePark: {
-    type: "ClarkePark",
-    label: "abc/dq0",
-    shortLabel: "dq0",
-    prefix: "CP",
-    category: "Control",
+  CurrentProbe: {
+    type: "CurrentProbe",
+    label: "Current Probe",
+    shortLabel: "I-Probe",
+    prefix: "IP",
+    category: "Probes & Ground",
     pins: [
-      { name: "a", x: -40, y: -20 },
-      { name: "b", x: -40, y: 0 },
-      { name: "c", x: -40, y: 20 },
-      { name: "theta", x: 0, y: 40 },
-      { name: "d", x: 40, y: 0 },
+      { name: "in", x: -20, y: 0 },
+      { name: "out", x: 20, y: 0 },
     ],
+    defaultParams: { Name: "I1" },
+  },
+  Ground: {
+    type: "Ground",
+    label: "Ground (GND)",
+    shortLabel: "GND",
+    prefix: "GND",
+    category: "Probes & Ground",
+    pins: [{ name: "gnd", x: 0, y: -20 }],
     defaultParams: {},
   },
-  InvPark: {
-    type: "InvPark",
-    label: "dq0/abc",
-    shortLabel: "abc",
-    prefix: "IPK",
-    category: "Control",
-    pins: [
-      { name: "d", x: -40, y: -20 },
-      { name: "q", x: -40, y: 20 },
-      { name: "theta", x: 0, y: 40 },
-      { name: "a", x: 40, y: 0 },
-    ],
-    defaultParams: {},
+  IsolatedGround: {
+    type: "IsolatedGround",
+    label: "Isolated Ground (GNDn)",
+    shortLabel: "GNDn",
+    prefix: "GNDN",
+    category: "Probes & Ground",
+    pins: [{ name: "gnd", x: 0, y: -20 }],
+    defaultParams: { net: "gnd1" },
   },
-  CustomBlock: {
-    type: "CustomBlock",
-    label: "Custom f(x)",
-    shortLabel: "f(x)",
-    prefix: "CB",
-    category: "Control",
+  NetLabel: {
+    type: "NetLabel",
+    label: "Net Label",
+    shortLabel: "Label",
+    prefix: "NET",
+    category: "Probes & Ground",
+    pins: [{ name: "p", x: 0, y: 0 }],
+    defaultParams: { Net: "" },
+  },
+
+  // === 9. MCU & System ===
+  MCU: {
+    type: "MCU",
+    label: "Microcontroller (MCU)",
+    shortLabel: "MCU",
+    prefix: "MCU",
+    category: "MCU & System",
     pins: [
-      { name: "in0", x: -40, y: -20 },
-      { name: "in1", x: -40, y: 20 },
-      { name: "out", x: 40, y: 0 },
+      { name: "A0", x: -40, y: -20 },
+      { name: "A1", x: -40, y: 20 },
+      { name: "D9", x: 40, y: -20 },
+      { name: "D10", x: 40, y: 20 },
     ],
-    defaultParams: { expr: "in0 - in1" },
+    defaultParams: { Board: "Arduino_Uno", File: "buck_pid.cpp" },
+  },
+  SimControl: {
+    type: "SimControl",
+    label: "Simulation Control",
+    shortLabel: "SimCtrl",
+    prefix: "SIM",
+    category: "MCU & System",
+    pins: [],
+    defaultParams: { dt: "1u", T_total: "10m", Solver: "tr_bdf2" },
   },
 };
 
@@ -527,7 +1036,7 @@ export function getSymbolMeta(type: string): SymbolMeta {
     label: type,
     shortLabel: type.slice(0, 6),
     prefix: type.slice(0, 3).toUpperCase() || "BLK",
-    category: "Other",
+    category: "MCU & System",
     pins: [
       { name: "in", x: -40, y: 0 },
       { name: "out", x: 40, y: 0 },
@@ -538,16 +1047,20 @@ export function getSymbolMeta(type: string): SymbolMeta {
 
 export const ELEMENT_BAR_ITEMS: ComponentType[] = [
   "Ground",
+  "IsolatedGround",
   "Resistor",
   "Inductor",
   "Capacitor",
   "IdealDiode",
+  "ZenerDiode",
   "MOSFET",
   "IGBT",
+  "BJT",
   "IdealSwitch",
+  "OpAmp",
   "DCSource",
   "ACSource",
-  "PulseVoltageSource",
+  "SquareVoltageSource",
   "PWMGate",
   "VoltageProbe",
   "DiffVoltageProbe",
@@ -555,28 +1068,87 @@ export const ELEMENT_BAR_ITEMS: ComponentType[] = [
   "NetLabel",
   "Constant",
   "SineSource",
-  "Sum",
+  "Add",
   "Gain",
   "Integrator",
   "PI",
   "Comparator",
+  "AndGate",
+  "OrGate",
+  "NotGate",
   "MCU",
   "SimControl",
   "PMSM",
-  "InductionMotor",
-  "BLDC",
   "Transformer",
-  "PLL",
-  "ClarkePark",
-  "InvPark",
   "CustomBlock",
 ];
 
 export const LIB_TREE_DATA: Array<{ name: LibraryCategory; items: ComponentType[] }> = [
-  { name: "Power", items: ["MOSFET", "IGBT", "IdealDiode", "IdealSwitch", "Resistor", "Inductor", "Capacitor", "Transformer", "PMSM", "InductionMotor", "BLDC"] },
-  { name: "Sources", items: ["DCSource", "ACSource", "PulseVoltageSource", "SineSource", "Constant"] },
-  { name: "Control", items: ["Sum", "Gain", "Integrator", "PI", "Comparator", "PWMGate", "PLL", "ClarkePark", "InvPark", "CustomBlock"] },
-  { name: "Other", items: ["VoltageProbe", "DiffVoltageProbe", "CurrentProbe", "Ground", "NetLabel", "MCU", "SimControl"] },
+  { name: "Passive", items: ["Resistor", "Inductor", "Capacitor", "Transformer"] },
+  { name: "Switches", items: ["IdealSwitch", "MOSFET", "IGBT", "Relay", "Thyristor", "TRIAC", "Optocoupler", "BJT"] },
+  { name: "Active & Semiconductors", items: ["OpAmp", "VoltageRegulator", "IdealDiode", "ZenerDiode"] },
+  {
+    name: "Sources",
+    items: [
+      "DCSource",
+      "ACSource",
+      "DCCurrentSource",
+      "SquareVoltageSource",
+      "SawtoothVoltageSource",
+      "MultiStepVoltageSource",
+      "VoltageNoiseSource",
+      "CurrentNoiseSource",
+    ],
+  },
+  {
+    name: "Math & Control",
+    items: [
+      "Constant",
+      "SineSource",
+      "Add",
+      "Subtract",
+      "Multiply",
+      "Divide",
+      "Gain",
+      "Integrator",
+      "Differentiator",
+      "PI",
+      "Comparator",
+      "PWMGate",
+      "Limiter",
+      "Abs",
+      "MinMax",
+      "Sqrt",
+      "LowPassFilter",
+      "PLL",
+      "ClarkePark",
+      "InvPark",
+      "CustomBlock",
+    ],
+  },
+  {
+    name: "Digital & Logic",
+    items: [
+      "AndGate",
+      "OrGate",
+      "XorGate",
+      "NotGate",
+      "NandGate",
+      "NorGate",
+      "XnorGate",
+      "Counter8Bit",
+      "DFlipFlop",
+      "SRLatch",
+      "Multiplexer",
+      "DeadTime",
+    ],
+  },
+  { name: "Motors", items: ["PMSM", "InductionMotor", "BLDC"] },
+  {
+    name: "Probes & Ground",
+    items: ["VoltageProbe", "DiffVoltageProbe", "CurrentProbe", "Ground", "IsolatedGround", "NetLabel"],
+  },
+  { name: "MCU & System", items: ["MCU", "SimControl"] },
 ];
 
 export interface SymbolColors {
@@ -596,6 +1168,7 @@ export function drawComponentSymbol(
   type: string,
   colors: SymbolColors,
   idLabel?: string,
+  params?: Record<string, ParamValue>,
 ): void {
   ctx.strokeStyle = colors.stroke;
   ctx.fillStyle = colors.fill;
@@ -1272,6 +1845,344 @@ export function drawComponentSymbol(
       ctx.fillText("f(x)", 0, 0);
       break;
     }
+    case "IsolatedGround": {
+      ctx.beginPath();
+      ctx.moveTo(0, -20);
+      ctx.lineTo(0, -2);
+      ctx.moveTo(-11, -2);
+      ctx.lineTo(11, -2);
+      ctx.lineTo(0, 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      const netLbl = String(params?.net ?? "gnd1").trim() || "gnd1";
+      ctx.fillStyle = colors.param;
+      ctx.font = "600 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(netLbl, 0, 13);
+      break;
+    }
+    case "ZenerDiode": {
+      ctx.beginPath();
+      ctx.moveTo(0, 40);
+      ctx.lineTo(0, 10);
+      ctx.moveTo(0, -10);
+      ctx.lineTo(0, -40);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-10, 10);
+      ctx.lineTo(10, 10);
+      ctx.lineTo(0, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-13, -6);
+      ctx.lineTo(-10, -10);
+      ctx.lineTo(10, -10);
+      ctx.lineTo(13, -14);
+      ctx.stroke();
+      break;
+    }
+    case "BJT": {
+      const isPnp = String(params?.polarity ?? "NPN").toUpperCase() === "PNP";
+      ctx.beginPath();
+      ctx.arc(4, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Base lead & bar
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-4, 0);
+      ctx.moveTo(-4, -12);
+      ctx.lineTo(-4, 12);
+      // Collector lead
+      ctx.moveTo(-4, -6);
+      ctx.lineTo(20, -22);
+      ctx.lineTo(20, -40);
+      // Emitter lead
+      ctx.moveTo(-4, 6);
+      ctx.lineTo(20, 22);
+      ctx.lineTo(20, 40);
+      ctx.stroke();
+      // Emitter arrow (outward for NPN, inward for PNP)
+      ctx.fillStyle = colors.stroke;
+      ctx.beginPath();
+      if (isPnp) {
+        ctx.moveTo(1, 9);
+        ctx.lineTo(9, 10);
+        ctx.lineTo(5, 16);
+      } else {
+        ctx.moveTo(14, 18);
+        ctx.lineTo(6, 17);
+        ctx.lineTo(10, 11);
+      }
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case "OpAmp": {
+      ctx.beginPath();
+      ctx.moveTo(-40, -20);
+      ctx.lineTo(-22, -20);
+      ctx.moveTo(-40, 20);
+      ctx.lineTo(-22, 20);
+      ctx.moveTo(24, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-22, -28);
+      ctx.lineTo(24, 0);
+      ctx.lineTo(-22, 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 11px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("+", -13, -12);
+      ctx.fillText("-", -13, 12);
+      break;
+    }
+    case "VoltageRegulator": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-26, 0);
+      ctx.moveTo(26, 0);
+      ctx.lineTo(40, 0);
+      ctx.moveTo(0, 20);
+      ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.fillRect(-26, -20, 52, 40);
+      ctx.strokeRect(-26, -20, 52, 40);
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 9px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("VREG", 0, -4);
+      ctx.font = "8px Consolas, monospace";
+      ctx.fillStyle = colors.param;
+      ctx.fillText("IN  OUT", 0, 9);
+      break;
+    }
+    case "Relay": {
+      ctx.fillRect(-26, -26, 52, 52);
+      ctx.strokeRect(-26, -26, 52, 52);
+      ctx.beginPath();
+      ctx.moveTo(-40, -20);
+      ctx.lineTo(-26, -20);
+      ctx.moveTo(-40, 20);
+      ctx.lineTo(-26, 20);
+      ctx.moveTo(26, -20);
+      ctx.lineTo(40, -20);
+      ctx.moveTo(26, 0);
+      ctx.lineTo(40, 0);
+      ctx.moveTo(26, 20);
+      ctx.lineTo(40, 20);
+      ctx.stroke();
+      // Coil box on left + switch blade on right
+      ctx.strokeRect(-20, -14, 12, 28);
+      ctx.beginPath();
+      ctx.moveTo(26, 0);
+      ctx.lineTo(6, -12);
+      ctx.stroke();
+      break;
+    }
+    case "Thyristor":
+    case "TRIAC": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-10, 0);
+      ctx.moveTo(10, 0);
+      ctx.lineTo(40, 0);
+      ctx.moveTo(0, 20);
+      ctx.lineTo(10, 8);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-10, -11);
+      ctx.lineTo(-10, 11);
+      ctx.lineTo(10, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(10, -11);
+      ctx.lineTo(10, 11);
+      ctx.stroke();
+      if (type === "TRIAC") {
+        ctx.beginPath();
+        ctx.moveTo(10, -11);
+        ctx.lineTo(-10, -11);
+        ctx.stroke();
+      }
+      break;
+    }
+    case "Optocoupler": {
+      ctx.fillRect(-26, -26, 52, 52);
+      ctx.strokeRect(-26, -26, 52, 52);
+      ctx.beginPath();
+      ctx.moveTo(-40, -20);
+      ctx.lineTo(-26, -20);
+      ctx.moveTo(-40, 20);
+      ctx.lineTo(-26, 20);
+      ctx.moveTo(26, -20);
+      ctx.lineTo(40, -20);
+      ctx.moveTo(26, 20);
+      ctx.lineTo(40, 20);
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("OPTO", 0, 0);
+      break;
+    }
+    case "DCCurrentSource":
+    case "CurrentNoiseSource":
+    case "VoltageNoiseSource":
+    case "SquareVoltageSource":
+    case "SawtoothVoltageSource":
+    case "MultiStepVoltageSource": {
+      ctx.beginPath();
+      ctx.moveTo(0, -40);
+      ctx.lineTo(0, -16);
+      ctx.moveTo(0, 16);
+      ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      if (type === "DCCurrentSource") {
+        ctx.moveTo(0, 9);
+        ctx.lineTo(0, -9);
+        ctx.moveTo(-4, -4);
+        ctx.lineTo(0, -9);
+        ctx.lineTo(4, -4);
+      } else if (type === "SquareVoltageSource") {
+        ctx.moveTo(-9, 5);
+        ctx.lineTo(-9, -5);
+        ctx.lineTo(0, -5);
+        ctx.lineTo(0, 5);
+        ctx.lineTo(9, 5);
+        ctx.lineTo(9, -5);
+      } else if (type === "SawtoothVoltageSource") {
+        ctx.moveTo(-9, 5);
+        ctx.lineTo(0, -6);
+        ctx.lineTo(0, 5);
+        ctx.lineTo(9, -6);
+      } else if (type === "MultiStepVoltageSource") {
+        ctx.moveTo(-9, 6);
+        ctx.lineTo(-3, 6);
+        ctx.lineTo(-3, 0);
+        ctx.lineTo(3, 0);
+        ctx.lineTo(3, -6);
+        ctx.lineTo(9, -6);
+      } else {
+        // Noise source zigzag
+        ctx.moveTo(-9, 2);
+        ctx.lineTo(-5, -6);
+        ctx.lineTo(-1, 5);
+        ctx.lineTo(3, -5);
+        ctx.lineTo(7, 4);
+        ctx.lineTo(10, -2);
+      }
+      ctx.stroke();
+      break;
+    }
+    case "Differentiator":
+    case "Limiter":
+    case "Abs":
+    case "Sqrt":
+    case "LowPassFilter":
+    case "NotGate":
+    case "DeadTime": {
+      ctx.beginPath();
+      ctx.moveTo(-20, 0);
+      ctx.lineTo(-14, 0);
+      ctx.moveTo(14, 0);
+      ctx.lineTo(20, 0);
+      ctx.stroke();
+      ctx.fillRect(-14, -14, 28, 28);
+      ctx.strokeRect(-14, -14, 28, 28);
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lbl =
+        type === "Differentiator"
+          ? "d/dt"
+          : type === "Limiter"
+          ? "LIM"
+          : type === "Abs"
+          ? "|x|"
+          : type === "Sqrt"
+          ? "√x"
+          : type === "LowPassFilter"
+          ? "LPF"
+          : type === "NotGate"
+          ? "NOT"
+          : "DT";
+      ctx.fillText(lbl, 0, 0);
+      break;
+    }
+    case "Add":
+    case "Subtract":
+    case "Multiply":
+    case "Divide":
+    case "MinMax":
+    case "AndGate":
+    case "OrGate":
+    case "XorGate":
+    case "NandGate":
+    case "NorGate":
+    case "XnorGate":
+    case "Counter8Bit":
+    case "SRLatch":
+    case "DFlipFlop":
+    case "Multiplexer": {
+      const isThreeIn = type === "DFlipFlop" || type === "Multiplexer";
+      ctx.beginPath();
+      ctx.moveTo(-40, -20);
+      ctx.lineTo(-26, -20);
+      if (isThreeIn) {
+        ctx.moveTo(-40, 0);
+        ctx.lineTo(-26, 0);
+      }
+      ctx.moveTo(-40, 20);
+      ctx.lineTo(-26, 20);
+      ctx.moveTo(26, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.fillRect(-26, -26, 52, 52);
+      ctx.strokeRect(-26, -26, 52, 52);
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 9.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lblMap: Record<string, string> = {
+        Add: "+",
+        Subtract: "-",
+        Multiply: "×",
+        Divide: "÷",
+        MinMax: "MIN/MAX",
+        AndGate: "AND",
+        OrGate: "OR",
+        XorGate: "XOR",
+        NandGate: "NAND",
+        NorGate: "NOR",
+        XnorGate: "XNOR",
+        Counter8Bit: "CNT8",
+        SRLatch: "SR",
+        DFlipFlop: "D-FF",
+        Multiplexer: "MUX",
+      };
+      ctx.fillText(lblMap[type] ?? type.slice(0, 5), 0, 0);
+      break;
+    }
     default: {
       // Fallback Generic Block Box (60x40 on 20px grid, left input / right output)
       ctx.beginPath();
@@ -1470,6 +2381,38 @@ export function getSymbolSvgInner(type: string): string {
               <line x1="-38" y1="12" x2="-26" y2="12" class="comp-stroke"/>
               <line x1="26" y1="0" x2="38" y2="0" class="comp-stroke"/>
               <text x="0" y="4" text-anchor="middle" font-size="11" font-style="italic" class="comp-label">f(x)</text>`;
+    case "IsolatedGround":
+      return `<line x1="0" y1="-20" x2="0" y2="-4" class="comp-stroke"/>
+              <polygon points="-10,-4 10,-4 0,10" class="comp-fill"/>`;
+    case "ZenerDiode":
+      return `<line x1="0" y1="40" x2="0" y2="10" class="comp-stroke"/>
+              <polygon points="-10,10 10,10 0,-10" class="comp-fill"/>
+              <polyline points="-13,-6 -10,-10 10,-10 13,-14" class="comp-stroke"/>
+              <line x1="0" y1="-10" x2="0" y2="-40" class="comp-stroke"/>`;
+    case "BJT":
+      return `<circle cx="4" cy="0" r="18" class="comp-fill"/>
+              <line x1="-36" y1="0" x2="-4" y2="0" class="comp-stroke"/>
+              <line x1="-4" y1="-10" x2="-4" y2="10" class="comp-stroke" stroke-width="2"/>
+              <line x1="-4" y1="-5" x2="18" y2="-22" class="comp-stroke"/>
+              <line x1="-4" y1="5" x2="18" y2="22" class="comp-stroke"/>`;
+    case "OpAmp":
+      return `<polygon points="-20,-22 22,0 -20,22" class="comp-fill"/>
+              <line x1="-36" y1="-12" x2="-20" y2="-12" class="comp-stroke"/>
+              <line x1="-36" y1="12" x2="-20" y2="12" class="comp-stroke"/>
+              <line x1="22" y1="0" x2="36" y2="0" class="comp-stroke"/>`;
+    case "SquareVoltageSource":
+      return `<line x1="0" y1="-40" x2="0" y2="-16" class="comp-stroke"/>
+              <circle cx="0" cy="0" r="16" class="comp-fill"/>
+              <polyline points="-9,5 -9,-5 0,-5 0,5 9,5 9,-5" class="comp-stroke"/>
+              <line x1="0" y1="16" x2="0" y2="40" class="comp-stroke"/>`;
+    case "Add":
+    case "AndGate":
+    case "OrGate":
+    case "NotGate":
+      return `<rect x="-24" y="-16" width="48" height="32" class="comp-fill"/>
+              <text x="0" y="4" text-anchor="middle" font-size="9.5" class="comp-label">${
+                type === "Add" ? "+" : type === "AndGate" ? "AND" : type === "OrGate" ? "OR" : "NOT"
+              }</text>`;
     default:
       return `<rect x="-24" y="-16" width="48" height="32" class="comp-fill"/>
               <text x="0" y="4" text-anchor="middle" font-size="10" class="comp-label">BLK</text>`;

@@ -25,6 +25,22 @@ pub struct IdealSwitch {
     control_on: bool,
     elec_gate_on: bool,
     last_on: bool,
+    // Level 2 real physics (all optional, inactive when model_level == 1)
+    model_level: u8,
+    r_snubber: f64,
+    v_ce_sat: f64,
+    v_f_body: f64,
+    c_oss: f64,
+    v_ds_prev: f64,
+    body_diode_on: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SwitchLevel2Params {
+    pub r_snubber: f64,
+    pub v_ce_sat: f64,
+    pub v_f_body: f64,
+    pub c_oss: f64,
 }
 
 impl IdealSwitch {
@@ -51,7 +67,23 @@ impl IdealSwitch {
             control_on: false,
             elec_gate_on: false,
             last_on: false,
+            model_level: 1,
+            r_snubber: 0.0,
+            v_ce_sat: 0.0,
+            v_f_body: 0.0,
+            c_oss: 0.0,
+            v_ds_prev: 0.0,
+            body_diode_on: false,
         }
+    }
+
+    pub fn with_level2(mut self, l2: SwitchLevel2Params) -> Self {
+        self.model_level = 2;
+        self.r_snubber = l2.r_snubber.max(0.0);
+        self.v_ce_sat = l2.v_ce_sat.max(0.0);
+        self.v_f_body = l2.v_f_body.max(0.0);
+        self.c_oss = l2.c_oss.max(0.0);
+        self
     }
 
     pub fn with_electrical_gate(mut self, n_gate: Option<usize>, v_th: f64) -> Self {
@@ -90,34 +122,65 @@ impl Component for IdealSwitch {
         Some(self.is_on(time))
     }
 
-    fn stamp(&self, mna: &mut MnaSystem, _dt: f64, time: f64) {
-        let r = if self.is_on(time) {
-            self.r_on
-        } else {
-            self.r_off
-        };
-        mna.stamp_conductance(self.n_a, self.n_b, 1.0 / r);
+    fn stamp(&self, mna: &mut MnaSystem, dt: f64, time: f64) {
+        let on = self.is_on(time);
+        let r = if on { self.r_on } else { self.r_off };
+        let g = 1.0 / r;
+        mna.stamp_conductance(self.n_a, self.n_b, g);
+        if on && self.model_level >= 2 && self.v_ce_sat > 0.0 {
+            mna.stamp_current_source(self.n_b, self.n_a, self.v_ce_sat * g);
+        }
+        if self.model_level >= 2 {
+            if self.r_snubber > 0.0 {
+                mna.stamp_conductance(self.n_a, self.n_b, 1.0 / self.r_snubber);
+            }
+            if self.c_oss > 0.0 && dt > 0.0 {
+                let g_oss = self.c_oss / dt;
+                mna.stamp_conductance(self.n_a, self.n_b, g_oss);
+                mna.stamp_current_source(self.n_b, self.n_a, g_oss * self.v_ds_prev);
+            }
+            if !on && self.body_diode_on && self.v_f_body > 0.0 {
+                // Reverse body/freewheeling diode (n_b -> n_a)
+                let g_bd = 1.0 / self.r_on.max(1e-3);
+                mna.stamp_conductance(self.n_b, self.n_a, g_bd);
+                mna.stamp_current_source(self.n_a, self.n_b, self.v_f_body * g_bd);
+            }
+        }
         if self.has_elec_gate {
             mna.stamp_conductance(self.n_gate, None, ELEC_GATE_INPUT_G);
         }
     }
 
     fn check_nonlinear_state(&mut self, solution: &MnaSolution) -> bool {
-        if !self.has_elec_gate {
-            return false;
+        let mut changed = false;
+        if self.has_elec_gate {
+            let v_gate = solution.node_voltage(self.n_gate);
+            let next_on = v_gate >= self.v_th;
+            if next_on != self.elec_gate_on {
+                self.elec_gate_on = next_on;
+                changed = true;
+            }
         }
-        let v_gate = solution.node_voltage(self.n_gate);
-        let next_on = v_gate >= self.v_th;
-        if next_on != self.elec_gate_on {
-            self.elec_gate_on = next_on;
-            true
-        } else {
-            false
+        if self.model_level >= 2 && self.v_f_body > 0.0 {
+            let v_rev = solution.node_voltage(self.n_b) - solution.node_voltage(self.n_a);
+            let next_bd = if self.body_diode_on {
+                (v_rev - self.v_f_body) / self.r_on.max(1e-3) >= -1e-9
+            } else {
+                v_rev > self.v_f_body + 1e-6
+            };
+            if next_bd != self.body_diode_on {
+                self.body_diode_on = next_bd;
+                changed = true;
+            }
         }
+        changed
     }
 
-    fn update_state(&mut self, _solution: &MnaSolution, _dt: f64, time: f64) {
+    fn update_state(&mut self, solution: &MnaSolution, _dt: f64, time: f64) {
         self.last_on = self.is_on(time);
+        if self.model_level >= 2 {
+            self.v_ds_prev = solution.node_voltage(self.n_a) - solution.node_voltage(self.n_b);
+        }
     }
 
     fn next_event_time(&self, current_time: f64) -> Option<f64> {
@@ -140,6 +203,8 @@ impl Component for IdealSwitch {
             if self.control_on { 1.0 } else { 0.0 },
             if self.last_on { 1.0 } else { 0.0 },
             if self.elec_gate_on { 1.0 } else { 0.0 },
+            self.v_ds_prev,
+            if self.body_diode_on { 1.0 } else { 0.0 },
         ]
     }
 
@@ -150,6 +215,10 @@ impl Component for IdealSwitch {
         }
         if state.len() >= 3 {
             self.elec_gate_on = state[2] > 0.5;
+        }
+        if state.len() >= 5 {
+            self.v_ds_prev = state[3];
+            self.body_diode_on = state[4] > 0.5;
         }
     }
 }

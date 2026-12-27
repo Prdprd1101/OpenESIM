@@ -315,6 +315,24 @@ pub fn lint_circuit_with_base_dir(
                     ));
                 }
             }
+            "SawtoothVoltageSource" | "MultiStepVoltageSource" | "VoltageNoiseSource" => {
+                if comp.nodes.len() >= 2 {
+                    voltage_sources.push((
+                        comp.id.as_str(),
+                        comp.nodes[0].as_str(),
+                        comp.nodes[1].as_str(),
+                    ));
+                }
+            }
+            "IsolatedGround" => {
+                // IsolatedGround anchors its own ground domain to main "0" via 1 GOhm bleed;
+                // push an extra pin count so a single-device isolated ground net is not flagged floating.
+                if let Some(n) = comp.nodes.first() {
+                    if !is_ground_node(n) {
+                        node_pins.entry(n.clone()).or_default().push(comp.id.clone());
+                    }
+                }
+            }
             "CurrentProbe" => {
                 if comp.nodes.len() >= 2 {
                     voltage_sources.push((
@@ -862,9 +880,60 @@ pub fn lint_circuit_with_base_dir(
         }
     }
 
-    // 4. Floating node check (FLOATING_NODE) — reports targetType: "component" & targetId clearly
+    // 4. Floating node check (FLOATING_NODE) — reports targetType: "component" & targetId clearly.
+    // Report #6 (`[R6-BE-1]`): A node driven by a Voltage Source (defining a stiff potential) and
+    // measured by a VoltageProbe / DiffVoltageProbe is electrically valid (not floating).
+    let mut probed_nodes: HashSet<&str> = HashSet::new();
+    for comp in &circuit.electrical {
+        if comp.comp_type == "VoltageProbe" || is_diff_voltage_probe_type(&comp.comp_type) {
+            for n in &comp.nodes {
+                let nt = n.trim();
+                if !nt.is_empty() {
+                    probed_nodes.insert(nt);
+                }
+            }
+        }
+    }
+    for probe in &canonical.probes {
+        let trimmed = probe.trim();
+        if let Some(inner) = trimmed
+            .strip_prefix("V(")
+            .or_else(|| trimmed.strip_prefix("v("))
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            for part in inner.split(',') {
+                let nt = part.trim();
+                if !nt.is_empty() {
+                    probed_nodes.insert(nt);
+                }
+            }
+        }
+    }
+    let vsource_ids: HashSet<&str> = canonical
+        .electrical
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.comp_type.as_str(),
+                "DCSource"
+                    | "ACSource"
+                    | "PulseVoltageSource"
+                    | "SawtoothVoltageSource"
+                    | "MultiStepVoltageSource"
+                    | "VoltageNoiseSource"
+            )
+        })
+        .map(|c| c.id.as_str())
+        .collect();
+
     for (node_name, attached) in &node_pins {
         if attached.len() < 2 {
+            let is_probed_vsource = attached.len() == 1
+                && vsource_ids.contains(attached[0].as_str())
+                && probed_nodes.contains(node_name.as_str());
+            if is_probed_vsource {
+                continue;
+            }
             let comp_id = attached.first().cloned();
             let comp_label = comp_id.as_deref().unwrap_or("unknown");
             diagnostics.push(LintDiagnostic {
