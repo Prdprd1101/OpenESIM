@@ -12,6 +12,15 @@ export const PLOT_PAD_R = 34;
 export const PLOT_PAD_T = 18;
 export const PLOT_PAD_B = 28;
 
+export interface ZoomDragBox {
+  axis: "x" | "y";
+  startX: number;
+  endX: number;
+  startY?: number;
+  endY?: number;
+  screenIdx?: number;
+}
+
 export interface PlotDrawOptions {
   screens: SimviewScreen[];
   allSignals: string[];
@@ -24,7 +33,7 @@ export interface PlotDrawOptions {
   x1Norm: number;
   x2Norm: number;
   zoomRange: ZoomRange | null;
-  zoomDragNorm: { start: number; end: number } | null;
+  zoomDragNorm: ZoomDragBox | null;
   tStop: number;
 }
 
@@ -88,6 +97,7 @@ export function computeNiceTicks(min: number, max: number, targetCount = 5): num
   let niceFrac = 1;
   if (frac <= 1) niceFrac = 1;
   else if (frac <= 2) niceFrac = 2;
+  else if (frac <= 2.5) niceFrac = 2.5;
   else if (frac <= 5) niceFrac = 5;
   else niceFrac = 10;
   const step = niceFrac * Math.pow(10, exp);
@@ -107,9 +117,26 @@ function formatAxisNum(val: number, step: number): string {
 }
 
 function formatTimeTickMs(tSec: number, stepSec: number): string {
+  const safeStep = Math.max(1e-12, Math.abs(stepSec));
+  if (safeStep < 1e-7) {
+    // Nanosecond scale (< 0.1 µs step)
+    const ns = tSec * 1e9;
+    const stepNs = safeStep * 1e9;
+    if (Math.abs(ns) < stepNs * 1e-6) return "0ns";
+    const dec = stepNs >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(stepNs)));
+    return `${dec === 0 ? Math.round(ns) : ns.toFixed(dec)}ns`;
+  }
+  if (safeStep < 1e-5) {
+    // Microsecond scale (< 0.01 ms step) — prevents duplicate "1.340ms | 1.340ms" on deep zoom
+    const us = tSec * 1e6;
+    const stepUs = safeStep * 1e6;
+    if (Math.abs(us) < stepUs * 1e-6) return "0µs";
+    const dec = stepUs >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(stepUs)));
+    return `${dec === 0 ? Math.round(us) : us.toFixed(dec)}µs`;
+  }
   const ms = tSec * 1000;
-  const stepMs = stepSec * 1000;
-  if (Math.abs(ms) < 1e-9) return "0ms";
+  const stepMs = safeStep * 1000;
+  if (Math.abs(ms) < stepMs * 1e-6) return "0ms";
   if (stepMs >= 1) return `${Math.round(ms * 10) / 10}ms`;
   const dec = Math.min(3, Math.max(1, Math.ceil(-Math.log10(stepMs))));
   return `${ms.toFixed(dec)}ms`;
@@ -172,7 +199,7 @@ function toFftYVal(mag: number, scale: "linear" | "db"): number {
   return mag;
 }
 
-function computeScreenYBounds(
+export function computeScreenYBounds(
   screen: SimviewScreen,
   opts: PlotDrawOptions,
   fMinHz: number,
@@ -290,9 +317,10 @@ export function drawSimviewBasePlot(
     const { minV, maxV } = computeScreenYBounds(screen, opts, fMinHz, fMaxHz);
     const vSpan = Math.max(1e-9, maxV - minV);
 
-    // Nice-Tick dashed gridlines & Y/X labels (P2-FE-1)
-    const yTicks = computeNiceTicks(minV, maxV, 4);
-    const yStep = yTicks.length >= 2 ? yTicks[1] - yTicks[0] : vSpan / 4;
+    // Finer Nice-Tick dashed gridlines & Y/X labels scaled to subplot height (V1.2.0)
+    const targetYTicks = Math.max(5, Math.min(10, Math.floor(h / 28)));
+    const yTicks = computeNiceTicks(minV, maxV, targetYTicks);
+    const yStep = yTicks.length >= 2 ? yTicks[1] - yTicks[0] : vSpan / targetYTicks;
     const xTicks = opts.fftOn
       ? computeNiceTicks(fMinHz, fMaxHz, 6)
       : computeNiceTicks(tStart, tEnd, 6);
@@ -464,16 +492,35 @@ export function drawSimviewOverlay(
   const plotW = Math.max(40, width - PLOT_PAD_L - PLOT_PAD_R);
   const plotAreaH = Math.max(40, height - PLOT_PAD_T - PLOT_PAD_B);
 
-  // Zoom Drag Overlay
+  // Zoom Drag Overlay (Split Zoom X horizontal band / Zoom Y vertical band — V1.2-FE-8)
   if (opts.zoomDragNorm) {
-    const xA = PLOT_PAD_L + Math.min(opts.zoomDragNorm.start, opts.zoomDragNorm.end) * plotW;
-    const xB = PLOT_PAD_L + Math.max(opts.zoomDragNorm.start, opts.zoomDragNorm.end) * plotW;
+    const isY = opts.zoomDragNorm.axis === "y";
+    const xA = isY
+      ? PLOT_PAD_L
+      : PLOT_PAD_L + Math.min(opts.zoomDragNorm.startX, opts.zoomDragNorm.endX) * plotW;
+    const xB = isY
+      ? PLOT_PAD_L + plotW
+      : PLOT_PAD_L + Math.max(opts.zoomDragNorm.startX, opts.zoomDragNorm.endX) * plotW;
+    const yA =
+      isY && typeof opts.zoomDragNorm.startY === "number" && typeof opts.zoomDragNorm.endY === "number"
+        ? Math.min(opts.zoomDragNorm.startY, opts.zoomDragNorm.endY)
+        : PLOT_PAD_T;
+    const yB =
+      isY && typeof opts.zoomDragNorm.startY === "number" && typeof opts.zoomDragNorm.endY === "number"
+        ? Math.max(opts.zoomDragNorm.startY, opts.zoomDragNorm.endY)
+        : PLOT_PAD_T + plotAreaH - 22;
     ctx.save();
-    ctx.fillStyle = isDark ? "rgba(77, 166, 255, 0.18)" : "rgba(0, 102, 204, 0.14)";
-    ctx.strokeStyle = isDark ? "#4da6ff" : "#0066cc";
-    ctx.lineWidth = 1;
-    ctx.fillRect(xA, PLOT_PAD_T, xB - xA, plotAreaH - 22);
-    ctx.strokeRect(xA, PLOT_PAD_T, xB - xA, plotAreaH - 22);
+    ctx.fillStyle = isY
+      ? isDark
+        ? "rgba(34, 197, 94, 0.18)"
+        : "rgba(21, 128, 61, 0.14)"
+      : isDark
+      ? "rgba(77, 166, 255, 0.18)"
+      : "rgba(0, 102, 204, 0.14)";
+    ctx.strokeStyle = isY ? (isDark ? "#4ade80" : "#15803d") : isDark ? "#4da6ff" : "#0066cc";
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(xA, yA, Math.max(1, xB - xA), Math.max(1, yB - yA));
+    ctx.strokeRect(xA, yA, Math.max(1, xB - xA), Math.max(1, yB - yA));
     ctx.restore();
   }
 
@@ -569,8 +616,9 @@ export function exportSimviewSvg(width: number, height: number, opts: PlotDrawOp
     const { minV, maxV } = computeScreenYBounds(screen, opts, fMinHz, fMaxHz);
     const vSpan = Math.max(1e-9, maxV - minV);
 
-    const yTicks = computeNiceTicks(minV, maxV, 4);
-    const yStep = yTicks.length >= 2 ? yTicks[1] - yTicks[0] : vSpan / 4;
+    const targetYTicks = Math.max(5, Math.min(10, Math.floor(h / 28)));
+    const yTicks = computeNiceTicks(minV, maxV, targetYTicks);
+    const yStep = yTicks.length >= 2 ? yTicks[1] - yTicks[0] : vSpan / targetYTicks;
     for (const val of yTicks) {
       const gy = bot - ((val - minV) / vSpan) * h;
       const yTxt =

@@ -2,6 +2,27 @@
 
 All notable changes to **OpenESIM** are documented in this file.
 
+## [1.2.0] - 2026-12-27
+
+Major SIMVIEW ergonomics & precision upgrade, Auto-Cropped Schematic PNG Export, Drag-and-Drop file opening (Desktop + Web), Report V1.2.0 fixes, and reliable macOS CI/CD.
+
+### Added
+- **SIMVIEW Separate Zoom X & Zoom Y (`apps/esim-ui/src/waveform/SimviewModal.tsx`, `plot_renderer.ts`):**
+  - Split zoom into dedicated **Zoom X** (horizontal time zoom) and **Zoom Y** (vertical amplitude zoom per subplot for inspecting switching ripple without changing the time window), plus **Fit All** to reset both axes.
+  - Added **Finer Y-Axis Ticks** (height-aware 5–10 ticks with `2.5` nice-step intervals) across Canvas and SVG export.
+  - Auto-switching time axis units (`ms` → `µs` → `ns`) with adaptive precision when zooming deeply.
+- **Auto-Cropped Schematic PNG Export (`apps/esim-ui/src/canvas/renderer.ts`, `App.tsx`):**
+  - Added `File → Export Schematic Image (PNG)...` exporting a tight bounding-box 2× DPR PNG around the circuit with `32px` padding.
+- **Drag-and-Drop File Opening (Desktop + Web):**
+  - Drag `.esim.json` or `.esim.res` files directly onto the OpenESIM window (HTML5 Drag-and-Drop on Web, native Tauri `dragDropEnabled` + `onDragDropEvent` on Desktop) with drop-zone overlay and unsaved-changes prompt.
+
+### Fixed
+- **Deep Horizontal Zoom Missing Waveform (`crates/esim-core/src/metrics.rs`):** Expanded `decimate_minmax` slice bounds to `[lo-1 .. hi+1]` so waveforms never disappear when zooming deeper than `dt`.
+- **Stale `SimControl` Time Axis (`crates/esim-core/src/schema/canonical.rs`, `apps/esim-ui`):** Always apply the latest `SimControl` (`t_stop`/`dt_max` and aliases) over stale `circuit.simulation` values and reset `zoomRange` on every new simulation run.
+- **SIMVIEW 1-Click Pan ↔ Cursor & Table Cleanup (`apps/esim-ui/src/waveform/SimviewModal.tsx`):** Clicking Cursor from Pan/Zoom X/Zoom Y switches immediately in 1 click without hiding cursors; removed noisy `Overshoot %` column from the cursor table.
+- **Reset Component Rotation to `0°` (`apps/esim-ui/src/App.tsx`):** Reset `ghostRot: 0` whenever selecting a new tool or library part.
+- **GitHub Actions macOS CI Reliability (`.github/workflows/release.yml`):** Separated `build-wasm` into a single `ubuntu-latest` job uploading an artifact, and sequenced `build-macos-x64` after `build-macos-arm64` to prevent 15-minute `macos-latest` runner queue cancellations.
+
 ## [1.1.1] - 2026-12-27
 
 Hotfix release for Schematic Canvas scroll-wheel zoom and `SumBlock` double-negation.

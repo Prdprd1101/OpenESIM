@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isTauriRuntime, type LibraryPart, type LintDiagnostic } from "./bridge/engine_client";
 import { TauriEngineAdapter } from "./bridge/tauri_adapter";
 import { WasmEngineAdapter } from "./bridge/wasm_adapter";
-import { serializeCircuitJson } from "./canvas/netlist_sync";
-import { renderSchematic } from "./canvas/renderer";
+import { buildSyncedCircuitSchema, serializeCircuitJson } from "./canvas/netlist_sync";
+import { exportCroppedSchematicPng, renderSchematic } from "./canvas/renderer";
 import {
   createInitialDragState,
   getToolStatusText,
@@ -120,6 +120,7 @@ export const App: React.FC = () => {
     promptText: string;
     run: () => void;
   } | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [simviewScreensByDoc, setSimviewScreensByDoc] = useState<Record<string, SimviewScreen[]>>({});
 
   const activeDoc = getActiveDoc(workspace);
@@ -303,6 +304,7 @@ export const App: React.FC = () => {
           tool: "place",
           placingType: tool,
           placingPart: null,
+          ghostRot: 0,
           wireStart: null,
           annotationDrag: null,
           statusMessage: getToolStatusText("place", tool),
@@ -319,6 +321,7 @@ export const App: React.FC = () => {
       tool: "place",
       placingType: compType,
       placingPart: part,
+      ghostRot: 0,
       wireStart: null,
       annotationDrag: null,
       statusMessage: `Place ${part.part_id} (${part.manufacturer}) — Left-Click to stamp, Right-Click/R to rotate, ESC to cancel.`,
@@ -374,7 +377,8 @@ export const App: React.FC = () => {
           setStatus("Simulation stopped by user.");
           return;
         }
-        const tStop = activeDoc.circuit.simulation.t_stop || 0.01;
+        const syncedSchema = buildSyncedCircuitSchema(activeDoc.circuit);
+        let tStop = syncedSchema.simulation.t_stop || 0.01;
         const chunks: typeof sim.chunks = {};
         const metrics: typeof sim.metrics = {};
 
@@ -396,6 +400,16 @@ export const App: React.FC = () => {
             mode: "minmax",
           });
           metrics[sig] = await engine.getMetrics(run.runId, sig);
+        }
+
+        // Cross-check actual last timestamp from waveform chunk (V1.2.0 SimControl sync guard)
+        const firstSig = run.signals[0];
+        const firstChunk = firstSig ? chunks[firstSig] : undefined;
+        if (firstChunk && firstChunk.time.length > 1) {
+          const actualLastT = firstChunk.time[firstChunk.time.length - 1];
+          if (Number.isFinite(actualLastT) && actualLastT > 0) {
+            tStop = actualLastT;
+          }
         }
 
         const serialLogs = await engine.getSerialLogs(run.runId).catch(() => []);
@@ -1029,6 +1043,170 @@ export const App: React.FC = () => {
     setStatus("Exported waveform to openesim_waveform.csv");
   }, [sim.runId, sim.signals, engine, handleRunSimulation, setStatus]);
 
+  const handleExportSchematicPng = useCallback(async () => {
+    try {
+      const bytes = await exportCroppedSchematicPng(activeDoc.circuit, ui.theme, 32, 2);
+      if (!bytes || bytes.length === 0) {
+        setStatus("Failed to export schematic image.");
+        return;
+      }
+      const pngName = activeDoc.fileName.replace(/\.esim\.json$/i, "").replace(/\.json$/i, "") + ".png";
+      const saved = await downloadBinaryFile(pngName, bytes, "image/png");
+      if (saved) {
+        setStatus(`Exported cropped schematic PNG to ${pngName}`);
+      }
+    } catch (err) {
+      setStatus(`Export schematic PNG failed: ${String(err)}`);
+    }
+  }, [activeDoc.circuit, activeDoc.fileName, ui.theme, setStatus]);
+
+  const openDroppedDiskPath = useCallback(
+    async (filePath: string) => {
+      const lower = filePath.toLowerCase();
+      if (lower.endsWith(".res") || lower.endsWith(".esim.res")) {
+        try {
+          const info = await engine.openResult(filePath);
+          await loadOpenedResult(info);
+        } catch (err) {
+          setStatus(`Open dropped .esim.res failed: ${String(err)}`);
+        }
+        return;
+      }
+      if (!lower.endsWith(".json") && !lower.endsWith(".esim.json")) {
+        setStatus(`Unsupported dropped file: ${extractBaseName(filePath)}`);
+        return;
+      }
+      const doOpen = async () => {
+        try {
+          const text = await readWorkspaceTextFile(filePath);
+          const parsed = parseCircuitFile(text);
+          const baseName = extractBaseName(filePath);
+          releaseCurrentRun();
+          setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: filePath }));
+          setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: extractDirName(filePath) }));
+          setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, baseName, parsed));
+          setSim(createInitialSimState());
+          setDiagDialog(null);
+          setUi((u) => ({
+            ...u,
+            selectedCompIds: [],
+            selectedWireIds: [],
+            selectedAnnotationIds: [],
+            simviewOpen: false,
+            simviewMinimized: false,
+            statusMessage: `Opened ${baseName} (Drag & Drop)`,
+          }));
+          requestAnimationFrame(() => handleFitToPage(parsed));
+        } catch (err) {
+          setStatus(`Failed to open dropped file: ${String(err)}`);
+        }
+      };
+      if (activeDoc.dirty) {
+        setPendingDirtyAction({
+          promptText: `Save changes to ${activeDoc.fileName} before opening ${extractBaseName(filePath)}?`,
+          run: () => void doOpen(),
+        });
+        return;
+      }
+      await doOpen();
+    },
+    [activeDoc.id, activeDoc.dirty, activeDoc.fileName, engine, loadOpenedResult, releaseCurrentRun, handleFitToPage, setStatus],
+  );
+
+  // Tauri Desktop Drag-and-Drop listener (webview onDragDropEvent + custom event fallback — V1.2.0)
+  useEffect(() => {
+    const onCustomDrop = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ paths?: string[]; filePath?: string }>).detail;
+      const target = detail?.filePath ?? detail?.paths?.[0];
+      if (target) void openDroppedDiskPath(target);
+    };
+    window.addEventListener("openesim:file-drop", onCustomDrop);
+
+    let unlisten: (() => void) | null = null;
+    if (isDesktop) {
+      import("@tauri-apps/api/webview")
+        .then(({ getCurrentWebview }) =>
+          getCurrentWebview().onDragDropEvent((event) => {
+            const payload = event.payload;
+            if (payload.type === "enter" || payload.type === "over") {
+              setIsDraggingFile(true);
+            } else if (payload.type === "leave") {
+              setIsDraggingFile(false);
+            } else if (payload.type === "drop") {
+              setIsDraggingFile(false);
+              const firstPath = payload.paths?.[0];
+              if (firstPath) void openDroppedDiskPath(firstPath);
+            }
+          }),
+        )
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener("openesim:file-drop", onCustomDrop);
+      if (unlisten) unlisten();
+    };
+  }, [isDesktop, openDroppedDiskPath]);
+
+  const handleWebFileDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDraggingFile(false);
+      const file = e.dataTransfer.files?.[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".res") || lower.endsWith(".esim.res")) {
+        void file
+          .arrayBuffer()
+          .then((buf) => engine.openResult({ fileName: file.name, bytes: new Uint8Array(buf) }))
+          .then((info) => loadOpenedResult(info))
+          .catch((err) => setStatus(`Failed to open ${file.name}: ${String(err)}`));
+        return;
+      }
+      if (!lower.endsWith(".json") && !lower.endsWith(".esim.json")) {
+        setStatus(`Unsupported dropped file: ${file.name} (expected .esim.json or .esim.res)`);
+        return;
+      }
+      const doLoadWeb = () => {
+        void file
+          .text()
+          .then((text) => {
+            const parsed = parseCircuitFile(text);
+            releaseCurrentRun();
+            setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: undefined }));
+            setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: undefined }));
+            setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, file.name, parsed));
+            setSim(createInitialSimState());
+            setDiagDialog(null);
+            setUi((u) => ({
+              ...u,
+              selectedCompIds: [],
+              selectedWireIds: [],
+              selectedAnnotationIds: [],
+              simviewOpen: false,
+              simviewMinimized: false,
+              statusMessage: `Opened ${file.name} (Drag & Drop)`,
+            }));
+            requestAnimationFrame(() => handleFitToPage(parsed));
+          })
+          .catch((err) => setStatus(`Failed to parse ${file.name}: ${String(err)}`));
+      };
+      if (activeDoc.dirty) {
+        setPendingDirtyAction({
+          promptText: `Save changes to ${activeDoc.fileName} before opening ${file.name}?`,
+          run: doLoadWeb,
+        });
+        return;
+      }
+      doLoadWeb();
+    },
+    [activeDoc.id, activeDoc.dirty, activeDoc.fileName, engine, loadOpenedResult, releaseCurrentRun, handleFitToPage, setStatus],
+  );
+
   useEffect(() => {
     return attachCanvasShortcuts({
       onEscape: () => {
@@ -1393,6 +1571,7 @@ export const App: React.FC = () => {
         { label: "Reload from Disk", shortcut: "F5", action: () => void handleReloadActiveFileFromDisk() },
         { sep: true },
         { label: "Open Simulation Result (.esim.res)...", action: () => void handleOpenResultPrompt() },
+        { label: "Export Schematic Image (PNG)...", action: () => void handleExportSchematicPng() },
         { label: "Export Waveform CSV...", action: () => void handleExportCsv() },
         { sep: true },
         {
@@ -1534,7 +1713,7 @@ export const App: React.FC = () => {
         {
           label: "About OpenESIM",
           action: () =>
-            setStatus("OpenESIM v1.1.1 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
+            setStatus("OpenESIM v1.2.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
         },
       ],
     },
@@ -1557,7 +1736,7 @@ export const App: React.FC = () => {
                   ? "Initializing Simulation Engine..."
                   : "Loading Parts Library..."}
               </span>
-              <span className="startup-splash-brand">OpenESIM v1.1.1</span>
+              <span className="startup-splash-brand">OpenESIM v1.2.0</span>
             </div>
             <div className="startup-splash-track">
               <div
@@ -1572,7 +1751,28 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div id="app" className={ui.theme === "dark" ? "theme-dark" : ""}>
+    <div
+      id="app"
+      className={ui.theme === "dark" ? "theme-dark" : ""}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          if (!isDraggingFile) setIsDraggingFile(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsDraggingFile(false);
+        }
+      }}
+      onDrop={handleWebFileDrop}
+    >
+      {isDraggingFile && (
+        <div className="drop-zone-overlay">
+          <div className="drop-zone-box">Drop .esim.json or .esim.res file to open</div>
+        </div>
+      )}
       <input
         ref={fileInputRef}
         type="file"

@@ -616,3 +616,149 @@ export function renderSchematic(
   ctx.restore();
   }
 }
+
+/**
+ * V1.2.0: Auto-Cropped Schematic Image Export (PNG).
+ * Computes tight bounding box of all components, labels, wires, and annotations + padding,
+ * then renders at 2x DPR onto an offscreen canvas with zero wasted whitespace.
+ */
+export async function exportCroppedSchematicPng(
+  circuit: CircuitFile,
+  theme: "light" | "dark" = "light",
+  padding = 32,
+  scale = 2,
+): Promise<Uint8Array | null> {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const includePoint = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+  const includeBox = (x1: number, y1: number, x2: number, y2: number) => {
+    includePoint(x1, y1);
+    includePoint(x2, y2);
+  };
+
+  for (const comp of circuit.electrical) {
+    const layout = circuit.layout.components[comp.id];
+    if (!layout) continue;
+    if (comp.type === "NetLabel") {
+      const tagW = getNetLabelTagWidth(String(comp.params.Net ?? ""));
+      includeBox(layout.x - tagW, layout.y - 12, layout.x + tagW, layout.y + 12);
+    } else {
+      includeBox(layout.x - 42, layout.y - 42, layout.x + 42, layout.y + 42);
+    }
+    const lb = getComponentLabelBox(comp, layout);
+    if (lb) {
+      includeBox(lb.x, lb.y, lb.x + lb.w, lb.y + lb.h);
+    }
+  }
+
+  for (const wire of circuit.layout.wires) {
+    for (const [wx, wy] of wire.points) {
+      includeBox(wx - 4, wy - 4, wx + 4, wy + 4);
+    }
+  }
+
+  for (const lb of circuit.layout.labels ?? []) {
+    includeBox(lb.x - 10, lb.y - 20, lb.x + lb.node.length * 7 + 16, lb.y + 20);
+  }
+
+  for (const ann of circuit.layout.annotations ?? []) {
+    const b = getAnnotationBounds(ann);
+    includeBox(b.minX, b.minY, b.maxX, b.maxY);
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    minX = 0;
+    minY = 0;
+    maxX = 640;
+    maxY = 400;
+  }
+
+  const worldW = Math.max(120, Math.ceil(maxX - minX + padding * 2));
+  const worldH = Math.max(100, Math.ceil(maxY - minY + padding * 2));
+  const clampedScale = Math.min(scale, 4096 / Math.max(worldW, worldH, 1));
+
+  const offscreen = document.createElement("canvas");
+  offscreen.style.width = `${worldW}px`;
+  offscreen.style.height = `${worldH}px`;
+  offscreen.width = Math.max(1, Math.round(worldW * clampedScale));
+  offscreen.height = Math.max(1, Math.round(worldH * clampedScale));
+
+  const ctx = offscreen.getContext("2d");
+  if (!ctx) return null;
+
+  // Render clean schematic with exact cropped pan/zoom and zero selection overlays
+  const cleanUi: UiState = {
+    tool: "select",
+    placingType: null,
+    placingPart: null,
+    ghostRot: 0,
+    selectedCompIds: [],
+    selectedWireIds: [],
+    selectedAnnotationIds: [],
+    annotationDrag: null,
+    marqueeRect: null,
+    hoveredCompId: null,
+    hoveredPin: null,
+    hoveredLabelCompId: null,
+    editingCompId: null,
+    cursorWorld: { x: 0, y: 0 },
+    wireStart: null,
+    wireCornerMode: "hv",
+    zoom: 1,
+    panX: Math.round(-minX + padding),
+    panY: Math.round(-minY + padding),
+    isPanning: false,
+    spaceDown: false,
+    theme,
+    leftDockOpen: false,
+    rightDockOpen: false,
+    rightDockTab: "mcu",
+    engineMode: "web" as "wasm",
+    capabilities: null,
+    simviewOpen: false,
+    simviewMode: "floating",
+    simviewMinimized: false,
+    statusMessage: "",
+  };
+
+  // Override devicePixelRatio scaling via explicit transform for offscreen canvas
+  const origGetBoundingClientRect = offscreen.getBoundingClientRect.bind(offscreen);
+  offscreen.getBoundingClientRect = () =>
+    ({
+      ...origGetBoundingClientRect(),
+      width: worldW,
+      height: worldH,
+      left: 0,
+      top: 0,
+      right: worldW,
+      bottom: worldH,
+    }) as DOMRect;
+
+  const origDpr = window.devicePixelRatio;
+  try {
+    Object.defineProperty(window, "devicePixelRatio", {
+      value: clampedScale,
+      configurable: true,
+    });
+    renderSchematic(offscreen, circuit, cleanUi, []);
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", {
+      value: origDpr,
+      configurable: true,
+    });
+  }
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    offscreen.toBlob((b) => resolve(b), "image/png"),
+  );
+  if (!blob) return null;
+  return new Uint8Array(await blob.arrayBuffer());
+}

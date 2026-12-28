@@ -272,11 +272,17 @@ export function addComponentToActiveDoc(
     if (type === "NetLabel") {
       next.layout.labels.push({
         id: `lb_${id}`,
-        node: String(def.defaultParams.Net ?? "vout"),
+        node: String(def.defaultParams.Net ?? ""),
         x,
         y,
         rot,
       });
+    } else if (type === "SimControl") {
+      next.simulation = {
+        dt_max: parseEngValue(mergedParams.dt, 1e-6),
+        t_stop: parseEngValue(mergedParams.T_total, 0.01),
+        solver: String(mergedParams.Solver ?? "tr_bdf2"),
+      };
     } else if (type === "MCU") {
       next.mcu.push({
         id,
@@ -422,6 +428,9 @@ export function deleteSelectedGroupFromActiveDoc(
     const annSet = new Set(annotationIds);
 
     if (compSet.size > 0) {
+      const deletedSimCtrl = next.electrical.some(
+        (c) => compSet.has(c.id) && c.type === "SimControl",
+      );
       next.electrical = next.electrical.filter((c) => !compSet.has(c.id));
       for (const id of compSet) {
         delete next.layout.components[id];
@@ -429,6 +438,16 @@ export function deleteSelectedGroupFromActiveDoc(
       next.layout.labels = next.layout.labels.filter(
         (l) => !compSet.has(l.id.replace(/^lb_/, "")),
       );
+      if (deletedSimCtrl) {
+        const remainingSim = next.electrical.find((c) => c.type === "SimControl");
+        next.simulation = remainingSim
+          ? {
+              dt_max: parseEngValue(remainingSim.params.dt, 1e-6),
+              t_stop: parseEngValue(remainingSim.params.T_total, 0.01),
+              solver: String(remainingSim.params.Solver ?? "tr_bdf2"),
+            }
+          : { dt_max: 1e-6, t_stop: 0.01, solver: "tr_bdf2" };
+      }
     }
     if (wireSet.size > 0) {
       next.layout.wires = next.layout.wires.filter((w) => !wireSet.has(w.id));

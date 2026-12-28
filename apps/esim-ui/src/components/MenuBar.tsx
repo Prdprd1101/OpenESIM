@@ -69,10 +69,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         <span className={`status-dot ${engineMode === "wasm" ? "wasm" : ""}`} />
         <span>
           {engineMode === "desktop"
-            ? "OpenESIM v1.1.1 | Desktop Native"
+            ? "OpenESIM v1.2.0 | Desktop Native"
             : isFallbackPreview
-            ? "OpenESIM v1.1.1 | Web WASM (Preview)"
-            : "OpenESIM v1.1.1 | Web WASM"}
+            ? "OpenESIM v1.2.0 | Web WASM (Preview)"
+            : "OpenESIM v1.2.0 | Web WASM"}
         </span>
       </div>
     </div>

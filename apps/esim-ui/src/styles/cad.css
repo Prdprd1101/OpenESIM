@@ -1922,3 +1922,26 @@ body.dark-cad .cad-tooltip,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Phase V1.2.0: Drag-and-Drop File Open Overlay */
+.drop-zone-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 480;
+  background: rgba(31, 78, 140, 0.22);
+  border: 3px dashed #1f4e8c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drop-zone-box {
+  background: var(--ui-panel);
+  border: 2px solid #1f4e8c;
+  padding: 16px 28px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ui-text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}

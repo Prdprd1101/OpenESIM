@@ -12,6 +12,7 @@ import { parseEngValue } from "../types/schema";
 import { CurvesDialog } from "./CurvesDialog";
 import { SerialMonitor } from "./SerialMonitor";
 import {
+  computeScreenYBounds,
   drawSimviewBasePlot,
   drawSimviewOverlay,
   exportSimviewSvg,
@@ -19,6 +20,7 @@ import {
   PLOT_PAD_L,
   PLOT_PAD_R,
   PLOT_PAD_T,
+  type ZoomDragBox,
 } from "./plot_renderer";
 import {
   addSimviewScreen,
@@ -97,11 +99,11 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   const [fMinInput, setFMinInput] = useState("0");
   const [fMaxInput, setFMaxInput] = useState("");
   const [cursorsOn, setCursorsOn] = useState(true);
-  const [zoomMode, setZoomMode] = useState(false);
+  const [zoomAxis, setZoomAxis] = useState<"none" | "x" | "y">("none");
   const [panMode, setPanMode] = useState(false);
   const [fftOn, setFftOn] = useState(false);
   const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null);
-  const [zoomDragNorm, setZoomDragNorm] = useState<{ start: number; end: number } | null>(null);
+  const [zoomDragNorm, setZoomDragNorm] = useState<ZoomDragBox | null>(null);
   const [x1Norm, setX1Norm] = useState(0.25);
   const [x2Norm, setX2Norm] = useState(0.72);
   const [curvesModalOpen, setCurvesModalOpen] = useState(false);
@@ -114,9 +116,14 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     setWindowMetrics(initialMetrics);
   }, [initialMetrics]);
 
+  // Reset zoom range whenever a new simulation run arrives (V1.2.0 SimControl fix)
+  useEffect(() => {
+    setZoomRange(null);
+  }, [runId]);
+
   const draggingCursorRef = useRef<"x1" | "x2" | null>(null);
-  const zoomStartRef = useRef<number | null>(null);
-  const zoomDragRef = useRef<{ start: number; end: number } | null>(null);
+  const zoomStartRef = useRef<{ axis: "x" | "y"; normX: number; yPx: number; screenIdx: number } | null>(null);
+  const zoomDragRef = useRef<ZoomDragBox | null>(null);
   const panStartRef = useRef<{
     clientX: number;
     clientY: number;
@@ -278,7 +285,20 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           if (draggingCursorRef.current === "x1") setX1Norm(norm);
           else setX2Norm(norm);
         } else if (zoomStartRef.current !== null) {
-          const nextDrag = { start: zoomStartRef.current, end: norm };
+          const zs = zoomStartRef.current;
+          const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
+          const singleH = plotAreaH / Math.max(1, screens.length);
+          const top = PLOT_PAD_T + zs.screenIdx * singleH;
+          const bot = top + singleH - 22;
+          const curY = Math.max(top, Math.min(bot, clientY - rect.top));
+          const nextDrag: ZoomDragBox = {
+            axis: zs.axis,
+            startX: zs.normX,
+            endX: norm,
+            startY: zs.yPx,
+            endY: curY,
+            screenIdx: zs.screenIdx,
+          };
           zoomDragRef.current = nextDrag;
           setZoomDragNorm(nextDrag);
         } else if (panStartRef.current) {
@@ -331,19 +351,67 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
       panStartRef.current = null;
       if (zoomStartRef.current !== null) {
         const cur = zoomDragRef.current;
+        const rect = overlayCanvasRef.current?.getBoundingClientRect();
         zoomStartRef.current = null;
         zoomDragRef.current = null;
         setZoomDragNorm(null);
-        if (cur && Math.abs(cur.end - cur.start) > 0.02) {
-          const curStart = zoomRange?.tStart ?? 0;
-          const curEnd = zoomRange?.tEnd ?? tStop;
-          const span = curEnd - curStart;
-          const nextStart = curStart + Math.min(cur.start, cur.end) * span;
-          const nextEnd = curStart + Math.max(cur.start, cur.end) * span;
-          setZoomRange({ tStart: nextStart, tEnd: nextEnd });
-          onStatus(
-            `Zoomed SIMVIEW to ${(nextStart * 1000).toFixed(3)}ms .. ${(nextEnd * 1000).toFixed(3)}ms`,
-          );
+        if (cur) {
+          if (cur.axis === "x" && Math.abs(cur.endX - cur.startX) > 0.02) {
+            const curStart = zoomRange?.tStart ?? 0;
+            const curEnd = zoomRange?.tEnd ?? tStop;
+            const span = curEnd - curStart;
+            const nextStart = curStart + Math.min(cur.startX, cur.endX) * span;
+            const nextEnd = curStart + Math.max(cur.startX, cur.endX) * span;
+            setZoomRange({ tStart: nextStart, tEnd: nextEnd });
+            onStatus(
+              `Zoomed X: ${(nextStart * 1000).toFixed(4)}ms .. ${(nextEnd * 1000).toFixed(4)}ms`,
+            );
+          } else if (
+            cur.axis === "y" &&
+            rect &&
+            typeof cur.startY === "number" &&
+            typeof cur.endY === "number" &&
+            typeof cur.screenIdx === "number" &&
+            Math.abs(cur.endY - cur.startY) > 10
+          ) {
+            const scr = screens[cur.screenIdx];
+            if (scr) {
+              const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
+              const singleH = plotAreaH / Math.max(1, screens.length);
+              const top = PLOT_PAD_T + cur.screenIdx * singleH;
+              const bot = top + singleH - 22;
+              const h = Math.max(20, bot - top);
+              const { minV, maxV } = computeScreenYBounds(
+                scr,
+                {
+                  screens,
+                  allSignals: signals,
+                  chunks: activeChunks,
+                  fftMap,
+                  fftSettings,
+                  theme,
+                  fftOn,
+                  cursorsOn,
+                  x1Norm,
+                  x2Norm,
+                  zoomRange,
+                  zoomDragNorm: null,
+                  tStop,
+                },
+                0,
+                1,
+              );
+              const vSpan = Math.max(1e-9, maxV - minV);
+              const yTopPx = Math.min(cur.startY, cur.endY);
+              const yBotPx = Math.max(cur.startY, cur.endY);
+              const newYMax = minV + ((bot - yTopPx) / h) * vSpan;
+              const newYMin = minV + ((bot - yBotPx) / h) * vSpan;
+              if (newYMax > newYMin) {
+                setScreens((prev) => setScreenYAxis(prev, scr.id, newYMin, newYMax));
+                onStatus(`Zoomed Y (Screen ${cur.screenIdx + 1}): ${newYMin.toFixed(3)} .. ${newYMax.toFixed(3)}`);
+              }
+            }
+          }
         }
       }
     };
@@ -386,9 +454,27 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
       return;
     }
 
-    if (zoomMode || e.shiftKey) {
-      zoomStartRef.current = norm;
-      const initDrag = { start: norm, end: norm };
+    const activeZoomAxis: "x" | "y" | null =
+      zoomAxis !== "none" ? zoomAxis : e.shiftKey ? "x" : null;
+    if (activeZoomAxis) {
+      const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
+      const singleH = plotAreaH / Math.max(1, screens.length);
+      const sIdx = Math.min(
+        screens.length - 1,
+        Math.max(0, Math.floor((e.clientY - rect.top - PLOT_PAD_T) / singleH)),
+      );
+      const top = PLOT_PAD_T + sIdx * singleH;
+      const bot = top + singleH - 22;
+      const startY = Math.max(top, Math.min(bot, e.clientY - rect.top));
+      zoomStartRef.current = { axis: activeZoomAxis, normX: norm, yPx: startY, screenIdx: sIdx };
+      const initDrag: ZoomDragBox = {
+        axis: activeZoomAxis,
+        startX: norm,
+        endX: norm,
+        startY,
+        endY: startY,
+        screenIdx: sIdx,
+      };
       zoomDragRef.current = initDrag;
       setZoomDragNorm(initDrag);
       return;
@@ -676,16 +762,32 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           <div className="tb-sep" />
           <button
             type="button"
-            className={`tb-btn ${zoomMode ? "active" : ""}`}
-            data-tooltip="Zoom Box (Drag across plot or Shift+Drag)"
+            className={`tb-btn ${zoomAxis === "x" ? "active" : ""}`}
+            data-tooltip="Zoom X (Horizontal Time Zoom — Drag left/right)"
             onClick={() => {
-              setZoomMode((v) => !v);
+              setZoomAxis((v) => (v === "x" ? "none" : "x"));
               setPanMode(false);
             }}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-              <circle cx="7" cy="7" r="4.5" />
-              <path d="M10.5 10.5L14 14M7 5v4M5 7h4" />
+              <path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5" />
+              <line x1="2" y1="3" x2="2" y2="13" strokeWidth="1.1" />
+              <line x1="14" y1="3" x2="14" y2="13" strokeWidth="1.1" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`tb-btn ${zoomAxis === "y" ? "active" : ""}`}
+            data-tooltip="Zoom Y (Vertical Axis Zoom — Drag up/down on subplot)"
+            onClick={() => {
+              setZoomAxis((v) => (v === "y" ? "none" : "y"));
+              setPanMode(false);
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M8 2v12M5.5 4.5L8 2l2.5 2.5M5.5 11.5L8 14l2.5-2.5" />
+              <line x1="3" y1="2" x2="13" y2="2" strokeWidth="1.1" />
+              <line x1="3" y1="14" x2="13" y2="14" strokeWidth="1.1" />
             </svg>
           </button>
           <button
@@ -694,7 +796,7 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
             data-tooltip="Pan / Hand Tool (Drag to pan time / Y-axis)"
             onClick={() => {
               setPanMode((v) => !v);
-              setZoomMode(false);
+              setZoomAxis("none");
             }}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25">
@@ -704,12 +806,13 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           <button
             type="button"
             className="tb-btn"
-            data-tooltip="Fit All (Reset Zoom & Cursors)"
+            data-tooltip="Fit All (Reset X & Y Zoom + Cursors)"
             onClick={() => {
               setZoomRange(null);
+              setScreens((prev) => prev.map((s) => ({ ...s, yMin: null, yMax: null })));
               setX1Norm(0.25);
               setX2Norm(0.72);
-              onStatus("SIMVIEW Fit All (full range)");
+              onStatus("SIMVIEW Fit All (reset X & Y axes)");
             }}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
@@ -718,12 +821,16 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           </button>
           <button
             type="button"
-            className={`tb-btn ${cursorsOn && !panMode && !zoomMode ? "active" : ""}`}
+            className={`tb-btn ${cursorsOn && !panMode && zoomAxis === "none" ? "active" : ""}`}
             data-tooltip="Cursor Measure (X1 / X2)"
             onClick={() => {
-              setCursorsOn((v) => !v);
-              setZoomMode(false);
-              setPanMode(false);
+              if (panMode || zoomAxis !== "none") {
+                setPanMode(false);
+                setZoomAxis("none");
+                setCursorsOn(true);
+              } else {
+                setCursorsOn((v) => !v);
+              }
             }}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
@@ -863,7 +970,15 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           <canvas
             id="sv-overlay-canvas"
             ref={overlayCanvasRef}
-            style={{ cursor: panMode ? "grab" : zoomMode ? "zoom-in" : "crosshair" }}
+            style={{
+              cursor: panMode
+                ? "grab"
+                : zoomAxis === "x"
+                ? "ew-resize"
+                : zoomAxis === "y"
+                ? "ns-resize"
+                : "crosshair",
+            }}
             onMouseDown={handleCanvasMouseDown}
             onDoubleClick={handleCanvasDoubleClick}
           />
@@ -891,7 +1006,6 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
                 <th>AVG</th>
                 <th>RMS</th>
                 <th>Ripple (pk-pk)</th>
-                <th>Overshoot %</th>
                 {fftOn && <th>THD %</th>}
               </tr>
             </thead>
@@ -921,7 +1035,6 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
                   <td>{row.avg.toFixed(3)}</td>
                   <td>{row.rms.toFixed(3)}</td>
                   <td>{row.ripple.toFixed(3)}</td>
-                  <td>{row.overshoot !== null && row.overshoot !== undefined ? `${row.overshoot.toFixed(1)}%` : "—"}</td>
                   {fftOn && <td>{(row.thdPct ?? 0).toFixed(2)}%</td>}
                 </tr>
               ))}

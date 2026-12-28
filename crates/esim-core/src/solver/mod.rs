@@ -3293,4 +3293,107 @@ void loop() {
         assert!(mvn.rms > 0.3 && mvn.rms < 2.5, "VoltageNoise rms out of range: {:.3}", mvn.rms);
         assert!(min.rms > 1.5 && min.rms < 12.0, "CurrentNoise*10ohm rms out of range: {:.3}", min.rms);
     }
+
+    #[test]
+    fn test_sim_control_override_and_latest_wins_over_stale_simulation() {
+        // [V1.2-BE-1] Regression test for Report V1.2.0:
+        // Stale `circuit.simulation.t_stop = 0.1` (100 ms) must be overridden by a newly placed
+        // `SimControl` (`SIM2`, `t_stop = 0.01` / 10 ms) — including aliases (`total_time`, `time_step`)
+        // and when multiple SimControl blocks exist (latest in `electrical[]` wins).
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 200e-6,
+                t_stop: 0.1, // stale 100 ms
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(12.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+                ElectricalComponent {
+                    id: "SIM2".into(),
+                    comp_type: "SimControl".into(),
+                    nodes: vec![],
+                    gate: None,
+                    params: [
+                        ("t_stop".into(), ParamValue::from(0.01)),
+                        ("time_step".into(), ParamValue::from(50e-6)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vin)".into()],
+        };
+
+        let canonical = circuit.canonicalize_for_simulation();
+        assert!(
+            (canonical.simulation.t_stop - 0.01).abs() < 1e-12,
+            "Expected canonical t_stop == 0.01, got {}",
+            canonical.simulation.t_stop
+        );
+        assert!(
+            (canonical.simulation.dt_max - 50e-6).abs() < 1e-12,
+            "Expected canonical dt_max == 50e-6, got {}",
+            canonical.simulation.dt_max
+        );
+
+        let lint = lint_circuit_result(&circuit);
+        assert!(lint.valid && lint.diagnostics.is_empty(), "{:?}", lint.diagnostics);
+
+        let res = run_simulation(&circuit).unwrap();
+        let t_end = *res.time.last().unwrap();
+        assert!(
+            (t_end - 0.01).abs() < 1e-4,
+            "Expected simulation to stop at 10 ms (0.01 s), got {:.6} s",
+            t_end
+        );
+
+        // Multiple SimControl blocks: latest (`SIM3` with `total_time = "5m"`) overrides earlier (`SIM2`)
+        let mut multi = circuit.clone();
+        multi.electrical.push(ElectricalComponent {
+            id: "SIM3".into(),
+            comp_type: "SimControl".into(),
+            nodes: vec![],
+            gate: None,
+            params: [
+                ("total_time".into(), ParamValue::from("5m")),
+                ("dt".into(), ParamValue::from("25u")),
+            ]
+            .into_iter()
+            .collect(),
+        });
+        let multi_canon = multi.canonicalize_for_simulation();
+        assert!((multi_canon.simulation.t_stop - 0.005).abs() < 1e-12);
+        assert!((multi_canon.simulation.dt_max - 25e-6).abs() < 1e-12);
+        let multi_res = run_simulation(&multi).unwrap();
+        let multi_t_end = *multi_res.time.last().unwrap();
+        assert!(
+            (multi_t_end - 0.005).abs() < 1e-4,
+            "Expected latest SimControl SIM3 to stop at 5 ms, got {:.6} s",
+            multi_t_end
+        );
+    }
 }

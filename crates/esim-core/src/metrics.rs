@@ -412,7 +412,7 @@ pub fn decimate_minmax(
     pixel_width: usize,
 ) -> WaveformBinaryChunk {
     let n = time.len().min(values.len());
-    if n == 0 {
+    if n == 0 || t_end < t_start || t_end < time[0] || t_start > time[n - 1] {
         return WaveformBinaryChunk {
             signal: signal.to_string(),
             mode: "raw".to_string(),
@@ -422,8 +422,12 @@ pub fn decimate_minmax(
         };
     }
 
-    let i_start = time[..n].partition_point(|&t| t < t_start);
-    let i_end = time[..n].partition_point(|&t| t <= t_end);
+    let lo = time[..n].partition_point(|&t| t < t_start);
+    let hi = time[..n].partition_point(|&t| t <= t_end);
+    // [V1.2-BE-2] Include 1 boundary sample before `t_start` and 1 after `t_end` so deep horizontal
+    // zoom (even narrower than a single `dt` step) always has >= 2 points to draw a continuous line.
+    let i_start = lo.saturating_sub(1);
+    let i_end = (hi + 1).min(n);
     if i_start >= i_end {
         return WaveformBinaryChunk {
             signal: signal.to_string(),
@@ -581,6 +585,39 @@ mod tests {
         assert_eq!(chunk.values.len(), 2400);
         assert!((chunk.values[0] - 0.0).abs() < 1e-5);
         assert!((chunk.values[1] - 9.9).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_decimate_minmax_deep_zoom_sub_dt_includes_boundary_points() {
+        // [V1.2-BE-2] Samples spaced by dt = 100 us (0.0 ms, 0.1 ms, ..., 2.0 ms).
+        let n = 21;
+        let time: Vec<f64> = (0..n).map(|i| i as f64 * 100e-6).collect();
+        let vals: Vec<f32> = (0..n).map(|i| i as f32 * 0.5).collect();
+
+        // 1. Sub-dt zoom [1.340 ms, 1.341 ms] strictly between samples 13 (1.3 ms) and 14 (1.4 ms)
+        //    -> 0 points strictly inside, must return 2 boundary points [1.3 ms, 1.4 ms]
+        let chunk = decimate_minmax("vout", &time, &vals, 1.340e-3, 1.341e-3, 800);
+        assert_eq!(chunk.mode, "raw");
+        assert!(
+            chunk.point_count >= 2,
+            "Expected >= 2 boundary points on sub-dt zoom, got {}",
+            chunk.point_count
+        );
+        assert_eq!(chunk.point_count, 2);
+        assert!((chunk.time[0] - 1.3e-3).abs() < 1e-12);
+        assert!((chunk.time[1] - 1.4e-3).abs() < 1e-12);
+
+        // 2. Single-sample zoom [1.29 ms, 1.31 ms] (only 1.3 ms strictly inside)
+        //    -> returns 3 points [1.2 ms, 1.3 ms, 1.4 ms] so line spans both edges
+        let chunk_one = decimate_minmax("vout", &time, &vals, 1.29e-3, 1.31e-3, 800);
+        assert_eq!(chunk_one.mode, "raw");
+        assert_eq!(chunk_one.point_count, 3);
+        assert!((chunk_one.time[0] - 1.2e-3).abs() < 1e-12);
+        assert!((chunk_one.time[2] - 1.4e-3).abs() < 1e-12);
+
+        // 3. Completely out-of-range zoom returns 0 points cleanly
+        let chunk_oor = decimate_minmax("vout", &time, &vals, 5.0e-3, 6.0e-3, 800);
+        assert_eq!(chunk_oor.point_count, 0);
     }
 
     #[test]

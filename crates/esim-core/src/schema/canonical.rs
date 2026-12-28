@@ -61,13 +61,22 @@ impl CircuitFile {
     pub fn canonicalize_for_simulation(&self) -> CircuitFile {
         let mut simulation = self.simulation.clone();
 
-        // 1. Apply SimControl overrides if present
+        // 1. Apply SimControl overrides if present (latest SimControl in electrical[] wins)
         for comp in &self.electrical {
             if comp.comp_type == "SimControl" {
-                if let Some(dt) = comp.param_f64(&["dt", "dt_max", "DT"]) {
+                if let Some(dt) =
+                    comp.param_f64(&["dt_max", "dt", "DT", "time_step", "TimeStep"])
+                {
                     simulation.dt_max = dt;
                 }
-                if let Some(t_stop) = comp.param_f64(&["T_total", "t_total", "t_stop", "T_stop"]) {
+                if let Some(t_stop) = comp.param_f64(&[
+                    "t_stop",
+                    "T_stop",
+                    "T_total",
+                    "t_total",
+                    "total_time",
+                    "TotalTime",
+                ]) {
                     simulation.t_stop = t_stop;
                 }
                 if let Some(solver) = comp.param_str(&["Solver", "solver"]) {
