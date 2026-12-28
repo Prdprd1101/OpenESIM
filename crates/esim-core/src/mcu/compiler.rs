@@ -8,9 +8,10 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static COMPILE_SEQ: AtomicU64 = AtomicU64::new(1);
+static HEADER_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static COMPILER_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 #[cfg(windows)]
@@ -286,12 +287,15 @@ extern "C" ESIM_EXPORT void esim_mcu_step(McuHostContext* ctx) {
 }
 
 fn write_if_changed(path: &Path, content: &str) -> Result<(), Vec<LintDiagnostic>> {
+    let _guard = HEADER_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(existing) = fs::read_to_string(path) {
         if existing == content {
             return Ok(());
         }
     }
-    fs::write(path, content).map_err(|e| {
+    let seq = COMPILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("h.tmp.{}.{}", std::process::id(), seq));
+    fs::write(&tmp, content).map_err(|e| {
         vec![LintDiagnostic {
             code: "MCU_COMPILE_ERROR".to_string(),
             severity: "error".to_string(),
@@ -301,7 +305,26 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), Vec<LintDiagnostic
             node: None,
             line: None,
         }]
-    })
+    })?;
+    if fs::rename(&tmp, path).is_err() {
+        // Fallback if target was concurrently created or locked on Windows
+        if fs::read_to_string(path).ok().as_deref() != Some(content) {
+            fs::write(path, content).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                vec![LintDiagnostic {
+                    code: "MCU_COMPILE_ERROR".to_string(),
+                    severity: "error".to_string(),
+                    message: format!("Failed to write header '{}': {}", path.display(), e),
+                    target_type: "global".to_string(),
+                    target_id: None,
+                    node: None,
+                    line: None,
+                }]
+            })?;
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
 }
 
 /// Parse GCC/Clang stderr into structured `LintDiagnostic`s with exact user line numbers.
