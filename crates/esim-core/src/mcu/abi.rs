@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_void};
 
 /// Incremented whenever `McuHostContext` layout or shim ABI changes.
 /// Included in the firmware DLL content hash to prevent loading stale ABI DLLs.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 pub type McuLogCallback = extern "C" fn(*mut c_void, *const c_char, *const c_char);
 pub type McuInitFn = unsafe extern "C" fn(*mut McuHostContext);
@@ -227,9 +227,11 @@ public:
     }
     void print(const std::string& s) { print(s.c_str()); }
     void print(int v) { print(std::to_string(v)); }
+    void print(unsigned int v) { print(std::to_string(v)); }
     void print(long v) { print(std::to_string(v)); }
     void print(unsigned long v) { print(std::to_string(v)); }
-    void print(uint64_t v) { print(std::to_string(v)); }
+    void print(long long v) { print(std::to_string(v)); }
+    void print(unsigned long long v) { print(std::to_string(v)); }
     void print(double v, int digits = 2) {
         std::ostringstream oss;
         oss << std::fixed << std::setprecision(digits) << v;
@@ -241,9 +243,11 @@ public:
     void println(const char* s) { print(s); flush_line(); }
     void println(const std::string& s) { print(s); flush_line(); }
     void println(int v) { print(v); flush_line(); }
+    void println(unsigned int v) { print(v); flush_line(); }
     void println(long v) { print(v); flush_line(); }
     void println(unsigned long v) { print(v); flush_line(); }
-    void println(uint64_t v) { print(v); flush_line(); }
+    void println(long long v) { print(v); flush_line(); }
+    void println(unsigned long long v) { print(v); flush_line(); }
     void println(double v, int digits = 2) { print(v, digits); flush_line(); }
     void println(float v, int digits = 2) { print(v, digits); flush_line(); }
 
