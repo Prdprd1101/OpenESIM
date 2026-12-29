@@ -123,7 +123,7 @@ jobs:
   build-macos-universal:
     name: Build Desktop (macos-universal)
     needs: build-wasm
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout repository
