@@ -168,11 +168,12 @@ export function getComponentLabelBox(
     baseLx = 0;
     baseLy = -22;
     anchor = "center";
-  } else if (
-    comp.type === "MOSFET" ||
-    comp.type === "IGBT" ||
-    comp.type === "IdealSwitch"
-  ) {
+  } else if (comp.type === "IdealSwitch") {
+    // [V1.3-04] Lift IdealSwitch label 8px higher so green Ron text never overlaps switch blade
+    baseLx = 0;
+    baseLy = -30;
+    anchor = "center";
+  } else if (comp.type === "MOSFET" || comp.type === "IGBT") {
     baseLx = 0;
     baseLy = -22;
     anchor = "center";
@@ -185,9 +186,17 @@ export function getComponentLabelBox(
     baseLy = -16;
     anchor = "center";
   } else if (
+    comp.type === "DCMotor" ||
     comp.type === "PMSM" ||
     comp.type === "InductionMotor" ||
     comp.type === "BLDC" ||
+    comp.type === "MechanicalLoad" ||
+    comp.type === "Inertia" ||
+    comp.type === "Gearbox" ||
+    comp.type === "SpeedTorqueSensor" ||
+    comp.type === "Encoder" ||
+    comp.type === "Battery" ||
+    comp.type === "PVPanel" ||
     comp.type === "Transformer" ||
     comp.type === "PLL" ||
     comp.type === "ClarkePark" ||

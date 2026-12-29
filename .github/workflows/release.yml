@@ -99,7 +99,7 @@ jobs:
 
             ### Downloads
             - **Windows (x64):** `OpenESIM_*_x64-setup.exe` (NSIS), `OpenESIM_*_x64_en-US.msi`, or `OpenESIM-*-windows-x64-portable.zip`
-            - **macOS (Apple Silicon / Intel):** `OpenESIM_*_aarch64.dmg` / `OpenESIM_*_x64.dmg`
+            - **macOS (Universal — Apple Silicon & Intel):** `OpenESIM_*_universal.dmg`
           releaseDraft: true
           prerelease: false
 
@@ -107,7 +107,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if (-not $tag) { $tag = "v1.2.0" }
+          if (-not $tag) { $tag = "v1.3.0" }
           $exe = "apps/esim-desktop/src-tauri/target/x86_64-pc-windows-msvc/release/esim-desktop.exe"
           $outZip = "OpenESIM-$tag-windows-x64-portable.zip"
           Compress-Archive -Path $exe -DestinationPath $outZip -Force
@@ -120,10 +120,10 @@ jobs:
           files: ${{ env.PORTABLE_ZIP }}
           draft: true
 
-  build-macos-arm64:
-    name: Build Desktop (macos-arm64)
+  build-macos-universal:
+    name: Build Desktop (macos-universal)
     needs: build-wasm
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -143,7 +143,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Install Rust cache
         uses: swatinem/rust-cache@v2
@@ -157,13 +157,13 @@ jobs:
           npm --prefix apps/esim-ui ci
           npm --prefix apps/esim-desktop ci
 
-      - name: Build Tauri Desktop App (macos-arm64)
+      - name: Build Tauri Desktop App (macos-universal)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/esim-desktop
-          args: --target aarch64-apple-darwin
+          args: --target universal-apple-darwin
           tagName: ${{ github.ref_name }}
           releaseName: "OpenESIM ${{ github.ref_name }}"
           releaseBody: |
@@ -173,64 +173,6 @@ jobs:
 
             ### Downloads
             - **Windows (x64):** `OpenESIM_*_x64-setup.exe` (NSIS), `OpenESIM_*_x64_en-US.msi`, or `OpenESIM-*-windows-x64-portable.zip`
-            - **macOS (Apple Silicon / Intel):** `OpenESIM_*_aarch64.dmg` / `OpenESIM_*_x64.dmg`
-          releaseDraft: true
-          prerelease: false
-
-  build-macos-x64:
-    name: Build Desktop (macos-x64)
-    needs: [build-wasm, build-macos-arm64]
-    if: always() && needs.build-wasm.result == 'success'
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download esim-wasm bundle artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: esim-wasm-bundle
-          path: apps/esim-ui/public/wasm
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin
-
-      - name: Install Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            apps/esim-desktop/src-tauri -> target
-
-      - name: Install frontend & desktop dependencies
-        run: |
-          npm --prefix apps/esim-ui ci
-          npm --prefix apps/esim-desktop ci
-
-      - name: Build Tauri Desktop App (macos-x64)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: apps/esim-desktop
-          args: --target x86_64-apple-darwin
-          tagName: ${{ github.ref_name }}
-          releaseName: "OpenESIM ${{ github.ref_name }}"
-          releaseBody: |
-            ## OpenESIM ${{ github.ref_name }}
-
-            Cross-platform Power Electronics, Motor Drives & Control System Simulator.
-
-            ### Downloads
-            - **Windows (x64):** `OpenESIM_*_x64-setup.exe` (NSIS), `OpenESIM_*_x64_en-US.msi`, or `OpenESIM-*-windows-x64-portable.zip`
-            - **macOS (Apple Silicon / Intel):** `OpenESIM_*_aarch64.dmg` / `OpenESIM_*_x64.dmg`
+            - **macOS (Universal — Apple Silicon & Intel):** `OpenESIM_*_universal.dmg`
           releaseDraft: true
           prerelease: false

@@ -525,6 +525,258 @@ impl Component for DcCurrentSource {
     }
 }
 
+/// Battery (`V1.3.0`): Thevenin voltage source `V_oc(SOC)` in series with `r_int`,
+/// integrating discharge current into `SOC` (`0..100%`).
+/// Optional 3rd pin `soc_out` drives a 1-ohm reference output voltage equal to `SOC` (`0..100 V`)
+/// so a `VoltageProbe` can plot SOC directly in SIMVIEW.
+pub struct Battery {
+    id: String,
+    n_pos: Option<usize>,
+    n_neg: Option<usize>,
+    n_soc: Option<usize>,
+    v_oc_nom: f64,
+    r_int: f64,
+    capacity_ah: f64,
+    soc_init: f64,
+    soc: f64,
+    last_i_out: f64,
+}
+
+impl Battery {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: String,
+        n_pos: Option<usize>,
+        n_neg: Option<usize>,
+        n_soc: Option<usize>,
+        v_oc: f64,
+        r_int: f64,
+        capacity_ah: f64,
+        soc_init: f64,
+    ) -> Self {
+        let soc0 = soc_init.clamp(0.0, 100.0);
+        Self {
+            id,
+            n_pos,
+            n_neg,
+            n_soc,
+            v_oc_nom: v_oc,
+            r_int: r_int.max(1e-6),
+            capacity_ah: capacity_ah.max(1e-6),
+            soc_init: soc0,
+            soc: soc0,
+            last_i_out: 0.0,
+        }
+    }
+
+    #[inline]
+    fn v_oc_effective(&self) -> f64 {
+        // Exact v_oc_nom at soc_init, with gentle linear open-circuit slope (5% over 100% SOC)
+        let delta_soc = (self.soc - self.soc_init) / 100.0;
+        (self.v_oc_nom * (1.0 + 0.05 * delta_soc)).max(0.0)
+    }
+
+    #[inline]
+    fn effective_dt(dt: f64, stage: crate::components::IntegrationStage) -> f64 {
+        match stage {
+            crate::components::IntegrationStage::BackwardEuler => dt,
+            crate::components::IntegrationStage::TrBdf2Stage1 => {
+                crate::components::TR_BDF2_GAMMA * dt
+            }
+            crate::components::IntegrationStage::TrBdf2Stage2 => {
+                (1.0 - crate::components::TR_BDF2_GAMMA) * dt
+            }
+        }
+    }
+}
+
+impl Component for Battery {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn stamp(&self, mna: &mut MnaSystem, _dt: f64, _time: f64) {
+        let g = 1.0 / self.r_int;
+        let v_oc = self.v_oc_effective();
+        mna.stamp_conductance(self.n_pos, self.n_neg, g);
+        mna.stamp_current_source(self.n_neg, self.n_pos, v_oc * g);
+        if let Some(ns) = self.n_soc {
+            mna.stamp_conductance(Some(ns), None, 1.0);
+            mna.stamp_current_source(None, Some(ns), self.soc);
+        }
+    }
+
+    fn update_state(&mut self, solution: &MnaSolution, dt: f64, _time: f64) {
+        let v_term = solution.node_voltage(self.n_pos) - solution.node_voltage(self.n_neg);
+        let i_out = (self.v_oc_effective() - v_term) / self.r_int;
+        self.last_i_out = i_out;
+        if dt > 0.0 {
+            let d_soc = (i_out * dt) / (3600.0 * self.capacity_ah) * 100.0;
+            self.soc = (self.soc - d_soc).clamp(0.0, 100.0);
+        }
+    }
+
+    fn update_stage_state(
+        &mut self,
+        solution: &MnaSolution,
+        dt: f64,
+        time: f64,
+        stage: crate::components::IntegrationStage,
+    ) {
+        self.update_state(solution, Self::effective_dt(dt, stage), time);
+    }
+
+    fn current_probe(&self, _solution: &MnaSolution, _dt: f64) -> Option<(String, f32)> {
+        Some((format!("{}.i", self.id), self.last_i_out as f32))
+    }
+
+    fn extra_probes(&self, _solution: &MnaSolution, _dt: f64) -> Vec<(String, f32)> {
+        vec![(format!("{}.soc", self.id), self.soc as f32)]
+    }
+
+    fn snapshot_state(&self) -> Vec<f64> {
+        vec![self.soc, self.last_i_out]
+    }
+
+    fn restore_state(&mut self, state: &[f64]) {
+        if state.len() >= 2 {
+            self.soc = state[0];
+            self.last_i_out = state[1];
+        }
+    }
+}
+
+/// Photovoltaic Solar Panel (`PVPanel`, `V1.3.0`):
+/// Smooth analytical single-diode I-V curve fitted exactly through `(0, I_sc)`, `(V_mp, I_mp)`, `(V_oc, 0)`
+/// with irradiance (`W/m^2`) and cell temperature (`degC`) scaling. Solved via Newton-Raphson companion model.
+pub struct PvPanel {
+    id: String,
+    n_pos: Option<usize>,
+    n_neg: Option<usize>,
+    v_oc_eff: f64,
+    i_sc_eff: f64,
+    v_t: f64,
+    i_0: f64,
+    v_op: f64,
+    last_i_out: f64,
+}
+
+impl PvPanel {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: String,
+        n_pos: Option<usize>,
+        n_neg: Option<usize>,
+        v_oc: f64,
+        i_sc: f64,
+        v_mp: f64,
+        i_mp: f64,
+        irradiance: f64,
+        temp_c: f64,
+    ) -> Self {
+        let g_ratio = (irradiance / 1000.0).max(0.0);
+        let dt_c = temp_c - 25.0;
+        let i_sc_eff = (i_sc * g_ratio * (1.0 + 0.0005 * dt_c)).max(0.0);
+        let v_oc_eff = if g_ratio > 1e-4 {
+            (v_oc * (1.0 - 0.003 * dt_c) * (1.0 + 0.04 * g_ratio.max(0.01).ln())).max(0.1)
+        } else {
+            0.1
+        };
+        let v_mp_ratio = (v_mp / v_oc.max(1e-3)).clamp(0.5, 0.95);
+        let i_mp_ratio = (i_mp / i_sc.max(1e-6)).clamp(0.5, 0.98);
+        let v_mp_eff = v_oc_eff * v_mp_ratio;
+        let denom = (1.0 - i_mp_ratio).max(1e-4).ln(); // negative
+        let v_t = ((v_mp_eff - v_oc_eff) / denom).max(0.05);
+        let exp_voc = (v_oc_eff / v_t).min(40.0).exp();
+        let i_0 = if exp_voc > 1.0 + 1e-9 {
+            i_sc_eff / (exp_voc - 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            id,
+            n_pos,
+            n_neg,
+            v_oc_eff,
+            i_sc_eff,
+            v_t,
+            i_0,
+            v_op: v_mp_eff,
+            last_i_out: 0.0,
+        }
+    }
+
+    #[inline]
+    fn g_fixed(&self) -> f64 {
+        // Choose g_fixed >= max_{v in [0, Voc]} |dI/dv| = I_sc / V_t so that the fixed-conductance
+        // Picard iteration is a guaranteed monotone contraction mapping for ALL loads R_L in [0, inf]
+        // AND keeps the MNA conductance matrix constant for 100% LU-cache compatibility!
+        if self.i_sc_eff <= 1e-9 {
+            1e-5
+        } else {
+            (self.i_sc_eff / self.v_t).max(1e-4)
+        }
+    }
+
+    #[inline]
+    fn eval_i(&self, v: f64) -> f64 {
+        if self.i_sc_eff <= 1e-9 {
+            return 0.0;
+        }
+        let v_clamped = v.clamp(-1.0, self.v_oc_eff + 0.5 * self.v_t);
+        let exp_arg = (v_clamped / self.v_t).min(45.0);
+        let e = exp_arg.exp();
+        self.i_sc_eff - self.i_0 * (e - 1.0)
+    }
+}
+
+impl Component for PvPanel {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn stamp(&self, mna: &mut MnaSystem, _dt: f64, _time: f64) {
+        let g_eq = self.g_fixed();
+        let i_op = self.eval_i(self.v_op);
+        let i_norton = i_op + g_eq * self.v_op;
+        mna.stamp_conductance(self.n_pos, self.n_neg, g_eq);
+        mna.stamp_current_source(self.n_neg, self.n_pos, i_norton);
+    }
+
+    fn check_nonlinear_state(&mut self, solution: &MnaSolution) -> bool {
+        let v_meas = (solution.node_voltage(self.n_pos) - solution.node_voltage(self.n_neg))
+            .clamp(-1.0, self.v_oc_eff + 0.5 * self.v_t);
+        let err = (v_meas - self.v_op).abs();
+        if err > 5e-3 {
+            self.v_op = v_meas;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn update_state(&mut self, solution: &MnaSolution, _dt: f64, _time: f64) {
+        let v_meas = solution.node_voltage(self.n_pos) - solution.node_voltage(self.n_neg);
+        self.v_op = v_meas.clamp(-1.0, self.v_oc_eff + 0.5 * self.v_t);
+        self.last_i_out = self.eval_i(self.v_op);
+    }
+
+    fn current_probe(&self, _solution: &MnaSolution, _dt: f64) -> Option<(String, f32)> {
+        Some((format!("{}.i", self.id), self.last_i_out as f32))
+    }
+
+    fn snapshot_state(&self) -> Vec<f64> {
+        vec![self.v_op, self.last_i_out]
+    }
+
+    fn restore_state(&mut self, state: &[f64]) {
+        if state.len() >= 2 {
+            self.v_op = state[0];
+            self.last_i_out = state[1];
+        }
+    }
+}
+
 /// Open-loop PWM Gate signal generator for driving `IdealSwitch` in Phase 1.
 #[derive(Debug, Clone)]
 pub struct PwmGate {

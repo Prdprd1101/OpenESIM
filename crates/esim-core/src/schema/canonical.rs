@@ -45,6 +45,8 @@ fn is_ui_only_type(comp_type: &str) -> bool {
             | "SRLatch"
             | "Multiplexer"
             | "DeadTime"
+            | "SpeedTorqueSensor"
+            | "Encoder"
             | "MCU"
     )
 }
@@ -296,7 +298,7 @@ impl CircuitFile {
                     let mapped_nodes: Vec<String> = comp.nodes.iter().take(2).cloned().collect();
                     let mut params = BTreeMap::new();
                     let v_amp = comp
-                        .param_f64(&["v_amp", "V_amp", "amp", "Amp", "v_peak", "v", "V"])
+                        .param_f64(&["v_amp", "V_amp", "Vpk", "vpk", "amp", "Amp", "v_peak", "v", "V"])
                         .or_else(|| {
                             comp.param_f64(&["v_rms", "V_rms", "vrms"])
                                 .map(|rms| rms * std::f64::consts::SQRT_2)

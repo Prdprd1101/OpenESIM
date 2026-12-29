@@ -46,6 +46,9 @@ const POWER_TWO_TERMINAL_TYPES = new Set([
   "VoltageRegulator",
   "Relay",
   "Optocoupler",
+  "DCMotor",
+  "Battery",
+  "PVPanel",
 ]);
 
 function parseStrictEngNumber(raw: unknown): number | null {
@@ -228,7 +231,18 @@ export class PreviewEngineAdapter implements EngineClient {
       } else if (comp.type === "DCSource") {
         checkNumericParam(comp.id, "Voltage V", comp.params.V ?? comp.params.v);
       } else if (comp.type === "ACSource") {
-        checkNumericParam(comp.id, "Vpk", comp.params.Vpk ?? comp.params.v_pk);
+        checkNumericParam(
+          comp.id,
+          "Vpk",
+          comp.params.Vpk ??
+            comp.params.vpk ??
+            comp.params.v_pk ??
+            comp.params.v_amp ??
+            comp.params.amp ??
+            comp.params.v_peak ??
+            comp.params.v ??
+            comp.params.v_rms,
+        );
         checkPositiveParam(comp.id, "Freq", comp.params.Freq ?? comp.params.freq);
       } else if (comp.type === "PulseVoltageSource") {
         checkNumericParam(comp.id, "v_low", comp.params.v_low);

@@ -1,0 +1,68 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 1e-6,
+    "t_stop": 0.03,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    { "id": "V1", "type": "DCSource", "nodes": ["vin", "gnd"], "params": { "v": 24.0 } },
+    { "id": "S1", "type": "IdealSwitch", "nodes": ["vin", "sw"], "gate": "gate1", "params": { "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "D1", "type": "IdealDiode", "nodes": ["gnd", "sw"], "params": { "v_f": 0.0, "r_on": 1e-3, "r_off": 1e6 } },
+    { "id": "L1", "type": "Inductor", "nodes": ["sw", "vout_l"], "params": { "l": 470e-6 } },
+    { "id": "IP1", "type": "CurrentProbe", "nodes": ["vout_l", "vout"], "params": { "Name": "I(L1)" } },
+    { "id": "C1", "type": "Capacitor", "nodes": ["vout", "gnd"], "params": { "c": 470e-6 } },
+    { "id": "R1", "type": "Resistor", "nodes": ["vout", "gnd"], "params": { "r": 10.0 } },
+    { "id": "VP1", "type": "VoltageProbe", "nodes": ["vout"], "params": { "Name": "V(vout)" } },
+    { "id": "GND1", "type": "Ground", "nodes": ["gnd"], "params": {} }
+  ],
+  "controls": [],
+  "mcu": [
+    {
+      "id": "mcu1",
+      "board": "arduino_uno",
+      "firmware": "firmware/buck_pid.cpp",
+      "code": null,
+      "pins": {
+        "A0": "vout",
+        "D9": "gate1"
+      },
+      "tick_hz": 20000.0,
+      "vref": 24.0
+    }
+  ],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "V1": { "x": 140, "y": 240, "rot": 0, "display": ["v"] },
+      "S1": { "x": 260, "y": 140, "rot": 0, "display": [] },
+      "D1": { "x": 360, "y": 240, "rot": 270, "display": [] },
+      "L1": { "x": 460, "y": 140, "rot": 0, "display": ["l"] },
+      "IP1": { "x": 540, "y": 140, "rot": 0, "display": ["Name"] },
+      "C1": { "x": 600, "y": 240, "rot": 0, "display": ["c"] },
+      "R1": { "x": 720, "y": 240, "rot": 0, "display": ["r"] },
+      "VP1": { "x": 720, "y": 100, "rot": 0, "display": ["Name"] },
+      "GND1": { "x": 140, "y": 360, "rot": 0, "display": [] },
+      "mcu1": { "x": 260, "y": 380, "rot": 0, "display": ["board"] }
+    },
+    "wires": [
+      { "id": "w1", "node": "vin", "points": [[140, 200], [140, 140], [220, 140]] },
+      { "id": "w2", "node": "sw", "points": [[300, 140], [420, 140]] },
+      { "id": "w3", "node": "sw", "points": [[360, 200], [360, 140]] },
+      { "id": "w4", "node": "vout_l", "points": [[500, 140], [520, 140]] },
+      { "id": "w5", "node": "vout", "points": [[560, 140], [720, 140], [720, 200]] },
+      { "id": "w6", "node": "vout", "points": [[600, 200], [600, 140]] },
+      { "id": "w7", "node": "gnd", "points": [[140, 280], [140, 340]] },
+      { "id": "w8", "node": "gnd", "points": [[140, 320], [720, 320], [720, 280]] },
+      { "id": "w9", "node": "gnd", "points": [[360, 280], [360, 320]] },
+      { "id": "w10", "node": "gnd", "points": [[600, 280], [600, 320]] }
+    ],
+    "labels": [
+      { "id": "lb_vin", "node": "vin", "x": 160, "y": 140, "rot": 0 },
+      { "id": "lb_sw", "node": "sw", "x": 360, "y": 140, "rot": 0 },
+      { "id": "lb_vout", "node": "vout", "x": 660, "y": 140, "rot": 0 },
+      { "id": "lb_gate1", "node": "gate1", "x": 260, "y": 180, "rot": 0 }
+    ]
+  },
+  "probes": ["V(vout)", "I(L1)"]
+}

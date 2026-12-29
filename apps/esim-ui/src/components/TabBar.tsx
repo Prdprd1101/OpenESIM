@@ -14,6 +14,7 @@ export const TabBar: React.FC<TabBarProps> = ({
   activeDocId,
   onSwitchDoc,
   onCloseTab,
+  onNewTab,
 }) => {
   return (
     <div id="tabbar">
@@ -22,6 +23,12 @@ export const TabBar: React.FC<TabBarProps> = ({
           key={doc.id}
           className={`doc-tab ${doc.id === activeDocId ? "active" : ""}`}
           onClick={() => onSwitchDoc(doc.id)}
+          onMouseDown={(e) => {
+            if (e.button === 1) {
+              e.preventDefault();
+              onCloseTab(doc.id);
+            }
+          }}
         >
           <span>
             {doc.fileName}
@@ -30,7 +37,7 @@ export const TabBar: React.FC<TabBarProps> = ({
           <button
             type="button"
             className="doc-tab-close"
-            title={`Close / Reset ${doc.fileName}`}
+            title={`Close ${doc.fileName}`}
             onClick={(e) => {
               e.stopPropagation();
               onCloseTab(doc.id);
@@ -40,6 +47,14 @@ export const TabBar: React.FC<TabBarProps> = ({
           </button>
         </div>
       ))}
+      <button
+        type="button"
+        className="doc-tab-add"
+        title="New Schematic Tab (Ctrl+N)"
+        onClick={onNewTab}
+      >
+        +
+      </button>
     </div>
   );
 };

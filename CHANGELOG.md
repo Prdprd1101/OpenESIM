@@ -2,6 +2,34 @@
 
 All notable changes to **OpenESIM** are documented in this file.
 
+## [1.3.0] - 2026-12-29
+
+Major release adding **Power Electronics & Mechanical Level 2** components, **Multi-Tab + Single-Instance Desktop**, **SIMVIEW FFT Cursors & Frequency Table**, **3-Group Example Library (13 circuits)**, **`docs/AI_CIRCUIT_GUIDE.md`**, and complete QA fixes (`V1.3-00`–`V1.3-07`).
+
+### Added
+- **New Power Electronics Components (`crates/esim-core` + `apps/esim-ui`):**
+  - `DCMotor` (armature $R_a, L_a$, $K_e, K_t$, optional `shaft` port, outputs `speed_rpm`, `torque_nm`, `omega`).
+  - `Battery` (Thevenin $V_{oc}(\text{SOC}) + R_{\text{int}}$, live `soc` output & optional `soc_out` pin).
+  - `PVPanel` (smooth analytical single-diode I-V curve supporting real MPPT control under changing irradiance/temperature).
+- **Rotational Mechanical Level 2 (`crates/esim-core/src/components/mechanical.rs` + `apps/esim-ui`):**
+  - Optional `shaft` port on all 4 motors (`DCMotor`, `PMSM`, `InductionMotor`, `BLDC`) with 100% backward compatibility.
+  - `MechanicalLoad` (`constant`/`linear`/`quadratic`/`external`), `Inertia`, `Gearbox` (ratio $N$ & efficiency $\eta$), `SpeedTorqueSensor` (`rpm`/`omega`/`theta`/`torque`), and quadrature `Encoder` (`A`/`B`/`Z`, configurable `ppr` & `v_high`).
+- **Multi-Tab Workspace & Single-Instance Desktop (`apps/esim-desktop`, `apps/esim-ui`):**
+  - Added `tauri-plugin-single-instance` so launching OpenESIM or opening `.esim.json`/`.esim.res` files focuses the existing window and opens files as new tabs via `openesim:open-file-tab` (including initial CLI file arguments).
+  - Enabled Multi-Tab bar (`+` new tab, multi-document switching) alongside a compact 14-button Element Bar and clean 9-category Library Browser (`Parts` tab hidden).
+- **SIMVIEW FFT Cursors, Frequency Table & Zoom X (`apps/esim-ui/src/waveform/`):**
+  - Interactive `X1`/`X2` cursors and horizontal `Zoom X` in FFT mode with auto-updating `Fmin`/`Fmax`, adaptive frequency tick precision, and dedicated frequency table (`Signal | F1 | F2 | dF | Mag1 | Mag2 | Fundamental | THD %`).
+- **3-Group Example Circuits & AI Circuit Guide (`examples/`, `docs/AI_CIRCUIT_GUIDE.md`):**
+  - Reorganized `File → Example` into 3 flyout categories (`DC-DC`, `AC-DC`, `DC-AC` — 13 verified circuits) and added `docs/AI_CIRCUIT_GUIDE.md` for AI-assisted circuit authoring.
+
+### Fixed (`V1.3-00` – `V1.3-07`)
+- **`ACSource` `Vpk` Alias (`[V1.3-00]`):** Unified `Vpk`/`vpk`/`v_amp`/`v_rms` handling across Rust solver, linter, and UI.
+- **`Add` vs `Sum (Summer)` Disambiguation (`[V1.3-01]` & `[V1.3-03]`):** Separated labels and pin geometry cleanly and added `PIN_MISMATCH_LAYOUT` linter warning.
+- **`PWMGate` / `PwmBlock` `invert` & `dead_time` (`[V1.3-02]`):** Added rising-edge turn-on dead-time delay after inversion to prevent bridge shoot-through.
+- **`IdealSwitch` Label Offset & Mid-Wire Cleanup (`[V1.3-04]` & `[V1.3-05]`):** Adjusted `IdealSwitch` label position and cleaned up example mid-wire labels.
+- **Extended Gate Driver Mapping (`[V1.3-06]`):** `netlist_sync` now maps `NotGate`, `DeadTime`, logic gates, flip-flops, and multiplexers as switch gate drivers.
+- **`ClarkePark` / `InvPark` Multi-Output Pins & `auto_layout.ts` (`[V1.3-07]`):** Added explicit multi-output pins (`d`/`q` and `a`/`b`/`c`) and multi-output aware auto-layout so `Inverter_3ph_dq_PI_R` and `Inverter_3ph_FOC_PMSM` open with `0` linter errors.
+
 ## [1.2.0] - 2026-12-27
 
 Major SIMVIEW ergonomics & precision upgrade, Auto-Cropped Schematic PNG Export, Drag-and-Drop file opening (Desktop + Web), Report V1.2.0 fixes, and reliable macOS CI/CD.

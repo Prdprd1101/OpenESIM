@@ -185,6 +185,19 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
   for (const lb of circuit.layout.labels) {
     addLabelPoint(lb.node, ptKey(lb.x, lb.y));
   }
+  // If a VoltageProbe's cleaned net name (e.g. V(vo_a) -> vo_a) matches a NetLabel (e.g. on CP1),
+  // link the probe pin into that label group so control blocks sense the exact electrical node ([V1.3-07])
+  for (const comp of circuit.electrical) {
+    if (comp.type === "VoltageProbe") {
+      const keys = compPinKeys.get(comp.id) ?? [];
+      if (keys[0]) {
+        const candidate = cleanProbeNetName(String(comp.params.Name ?? comp.id));
+        if (candidate && labelGroups.has(candidate)) {
+          addLabelPoint(candidate, keys[0]);
+        }
+      }
+    }
+  }
   for (const keys of labelGroups.values()) {
     for (let i = 1; i < keys.length; i++) {
       uf.union(keys[0], keys[i]);
@@ -263,20 +276,31 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     electricalRoots.add(uf.find(ek));
   }
 
-  // Name pure control-output nets deterministically (e.g. "pi1_out", "pwm1_out")
+  // Name pure control-output nets deterministically (including multi-output blocks — [V1.3-07])
+  const getControlOutputPinIndices = (type: string, len: number): number[] => {
+    if (type === "ClarkePark") return len >= 6 ? [4, 5] : [len - 1];
+    if (type === "InvPark") return len >= 6 ? [3, 4, 5] : [len - 1];
+    if (type === "Encoder") return len >= 4 ? [1, 2, 3] : [len - 1];
+    return len > 0 ? [len - 1] : [];
+  };
+
   for (const comp of circuit.electrical) {
     if (!CONTROL_COMPONENT_TYPES.has(comp.type)) continue;
     const keys = compPinKeys.get(comp.id) ?? [];
-    const outKey = keys[keys.length - 1];
-    if (!outKey) continue;
-    const root = uf.find(outKey);
-    if (!rootNames.has(root) && !electricalRoots.has(root)) {
-      const candidate = `${comp.id.toLowerCase()}_out`;
-      if (!usedNames.has(candidate)) {
-        rootNames.set(root, candidate);
-        usedNames.add(candidate);
+    const outIndices = getControlOutputPinIndices(comp.type, keys.length);
+    outIndices.forEach((pinIdx, oi) => {
+      const outKey = keys[pinIdx];
+      if (!outKey) return;
+      const root = uf.find(outKey);
+      if (!rootNames.has(root) && !electricalRoots.has(root)) {
+        const suffix = oi === 0 ? "out" : `out${oi}`;
+        const candidate = `${comp.id.toLowerCase()}_${suffix}`;
+        if (!usedNames.has(candidate)) {
+          rootNames.set(root, candidate);
+          usedNames.add(candidate);
+        }
       }
-    }
+    });
   }
 
   let netSeq = 1;
@@ -298,7 +322,20 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     rootConnections.set(r, (rootConnections.get(r) ?? 0) + cnt);
   }
 
-  // 6. Map Gate Drivers (PWMGate output pin [index 1] & Comparator output pin [index 2])
+  // 6. Map Gate Drivers (PWMGate, Comparator, MCU, and Digital/Logic gate drivers — [V1.3-06])
+  const LOGIC_GATE_DRIVER_TYPES = new Set([
+    "NotGate",
+    "DeadTime",
+    "AndGate",
+    "OrGate",
+    "XorGate",
+    "NandGate",
+    "NorGate",
+    "XnorGate",
+    "DFlipFlop",
+    "SRLatch",
+    "Multiplexer",
+  ]);
   const gateDriverByNet = new Map<string, string>();
   const closedLoopPwmIds = new Set<string>();
   for (const comp of circuit.electrical) {
@@ -317,6 +354,12 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     } else if (comp.type === "Comparator" && keys[2]) {
       const outNet = getNetName(keys[2]);
       gateDriverByNet.set(outNet, outNet);
+    } else if (LOGIC_GATE_DRIVER_TYPES.has(comp.type) && keys.length > 0) {
+      const outKey = keys[keys.length - 1];
+      if (outKey) {
+        const outNet = getNetName(outKey);
+        gateDriverByNet.set(outNet, outNet);
+      }
     } else if (comp.type === "MCU") {
       // MCU PWM output pins (indices 2 = D9, 3 = D10) can drive switch gates
       for (const outPinIdx of [2, 3]) {
@@ -408,6 +451,12 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     } else if (comp.type === "InvPark") {
       inSignals = [nodes[0] ?? "", nodes[1] ?? "", nodes[2] ?? ""].filter(Boolean);
       outSignal = nodes[3] ?? `${comp.id.toLowerCase()}_out`;
+    } else if (comp.type === "Encoder") {
+      inSignals = nodes[0] ? [nodes[0]] : [];
+      outSignal = nodes[1] ?? `${comp.id.toLowerCase()}_a`;
+    } else if (comp.type === "SpeedTorqueSensor") {
+      inSignals = nodes[0] ? [nodes[0]] : [];
+      outSignal = nodes[1] ?? `${comp.id.toLowerCase()}_out`;
     } else if (comp.type === "Sum") {
       const signs = String(comp.params.signs ?? comp.params.Signs ?? "+-");
       inSignals = [
@@ -451,6 +500,25 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
       delete controlParams.signs;
       delete controlParams.Signs;
     }
+    if (comp.type === "ClarkePark" && keys[5] && nodes[5]) {
+      if ((rootConnections.get(uf.find(keys[5])) ?? 0) >= 2 || labelGroups.has(nodes[5])) {
+        controlParams.out_q = nodes[5];
+      }
+    } else if (comp.type === "InvPark") {
+      if (keys[4] && nodes[4] && ((rootConnections.get(uf.find(keys[4])) ?? 0) >= 2 || labelGroups.has(nodes[4]))) {
+        controlParams.out_b = nodes[4];
+      }
+      if (keys[5] && nodes[5] && ((rootConnections.get(uf.find(keys[5])) ?? 0) >= 2 || labelGroups.has(nodes[5]))) {
+        controlParams.out_c = nodes[5];
+      }
+    } else if (comp.type === "Encoder") {
+      if (keys[2] && nodes[2] && ((rootConnections.get(uf.find(keys[2])) ?? 0) >= 2 || labelGroups.has(nodes[2]))) {
+        controlParams.out_b = nodes[2];
+      }
+      if (keys[3] && nodes[3] && ((rootConnections.get(uf.find(keys[3])) ?? 0) >= 2 || labelGroups.has(nodes[3]))) {
+        controlParams.out_z = nodes[3];
+      }
+    }
 
     controls.push({
       id: comp.id,
@@ -471,10 +539,29 @@ export function extractConnectivityNetlist(circuit: CircuitFile): CircuitFile {
     }
   }
 
-  // 8. Update electrical components (nodes + switch gate)
+  // 8. Update electrical components (nodes + switch gate + optional trailing pin trimming)
+  const OPTIONAL_LAST_PIN_MIN_LEN: Record<string, number> = {
+    PMSM: 3,
+    InductionMotor: 3,
+    BLDC: 3,
+    DCMotor: 2,
+    Battery: 2,
+    MechanicalLoad: 1,
+  };
+
   const nextElectrical = circuit.electrical.map((comp) => {
     const keys = compPinKeys.get(comp.id) ?? [];
-    const nodes = keys.map((k) => getNetName(k));
+    let nodes = keys.map((k) => getNetName(k));
+
+    // Omit unconnected optional trailing pin (e.g. motor `shaft`, Battery `soc_out`, MechanicalLoad `ext_torque`)
+    const minRequired = OPTIONAL_LAST_PIN_MIN_LEN[comp.type];
+    if (minRequired !== undefined && keys.length > minRequired) {
+      const lastKey = keys[keys.length - 1];
+      const isConnected = lastKey ? (rootConnections.get(uf.find(lastKey)) ?? 0) >= 2 : false;
+      if (!isConnected) {
+        nodes = nodes.slice(0, minRequired);
+      }
+    }
 
     if (comp.type === "MOSFET" || comp.type === "IGBT" || comp.type === "IdealSwitch") {
       const gateNet = nodes[2];

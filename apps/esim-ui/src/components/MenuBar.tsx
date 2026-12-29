@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useState } from "react";
 import type { EngineMode } from "../state/ui_store";
 
 export type MenuEntry =
   | { sep: true }
-  | { label: string; shortcut?: string; action: () => void };
+  | { label: string; shortcut?: string; action: () => void }
+  | { label: string; children: MenuEntry[] };
 
 export interface MenuGroup {
   id: string;
@@ -19,6 +20,60 @@ interface MenuBarProps {
   onToggleMenu: (id: string, e: React.MouseEvent) => void;
   onCloseMenu: () => void;
 }
+
+const MenuDropdownList: React.FC<{
+  items: MenuEntry[];
+  onCloseMenu: () => void;
+}> = ({ items, onCloseMenu }) => {
+  const [openSub, setOpenSub] = useState<string | null>(null);
+
+  return (
+    <>
+      {items.map((item, idx) => {
+        if ("sep" in item) {
+          return <div key={idx} className="menu-sep" />;
+        }
+        if ("children" in item) {
+          const isOpen = openSub === item.label;
+          return (
+            <div
+              key={item.label}
+              className={`menu-action menu-sub-trigger ${isOpen ? "open" : ""}`}
+              onMouseEnter={() => setOpenSub(item.label)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenSub((prev) => (prev === item.label ? null : item.label));
+              }}
+            >
+              <span>{item.label}</span>
+              <span className="menu-shortcut">▸</span>
+              {isOpen && (
+                <div className="menu-dropdown menu-submenu">
+                  <MenuDropdownList items={item.children} onCloseMenu={onCloseMenu} />
+                </div>
+              )}
+            </div>
+          );
+        }
+        return (
+          <div
+            key={item.label}
+            className="menu-action"
+            onMouseEnter={() => setOpenSub(null)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onCloseMenu();
+              item.action();
+            }}
+          >
+            <span>{item.label}</span>
+            {item.shortcut && <span className="menu-shortcut">{item.shortcut}</span>}
+          </div>
+        );
+      })}
+    </>
+  );
+};
 
 export const MenuBar: React.FC<MenuBarProps> = ({
   menus,
@@ -41,24 +96,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             {m.id}
             {openMenu === m.id && (
               <div className="menu-dropdown">
-                {m.items.map((item, idx) =>
-                  "sep" in item ? (
-                    <div key={idx} className="menu-sep" />
-                  ) : (
-                    <div
-                      key={item.label}
-                      className="menu-action"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCloseMenu();
-                        item.action();
-                      }}
-                    >
-                      <span>{item.label}</span>
-                      {item.shortcut && <span className="menu-shortcut">{item.shortcut}</span>}
-                    </div>
-                  ),
-                )}
+                <MenuDropdownList items={m.items} onCloseMenu={onCloseMenu} />
               </div>
             )}
           </div>
@@ -69,10 +107,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         <span className={`status-dot ${engineMode === "wasm" ? "wasm" : ""}`} />
         <span>
           {engineMode === "desktop"
-            ? "OpenESIM v1.2.0 | Desktop Native"
+            ? "OpenESIM v1.3.0 | Desktop Native"
             : isFallbackPreview
-            ? "OpenESIM v1.2.0 | Web WASM (Preview)"
-            : "OpenESIM v1.2.0 | Web WASM"}
+            ? "OpenESIM v1.3.0 | Web WASM (Preview)"
+            : "OpenESIM v1.3.0 | Web WASM"}
         </span>
       </div>
     </div>

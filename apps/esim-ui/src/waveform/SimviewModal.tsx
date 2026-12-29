@@ -12,10 +12,12 @@ import { parseEngValue } from "../types/schema";
 import { CurvesDialog } from "./CurvesDialog";
 import { SerialMonitor } from "./SerialMonitor";
 import {
+  computeFftFreqRange,
   computeScreenYBounds,
   drawSimviewBasePlot,
   drawSimviewOverlay,
   exportSimviewSvg,
+  formatFreqTick,
   PLOT_PAD_B,
   PLOT_PAD_L,
   PLOT_PAD_R,
@@ -357,15 +359,30 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
         setZoomDragNorm(null);
         if (cur) {
           if (cur.axis === "x" && Math.abs(cur.endX - cur.startX) > 0.02) {
-            const curStart = zoomRange?.tStart ?? 0;
-            const curEnd = zoomRange?.tEnd ?? tStop;
-            const span = curEnd - curStart;
-            const nextStart = curStart + Math.min(cur.startX, cur.endX) * span;
-            const nextEnd = curStart + Math.max(cur.startX, cur.endX) * span;
-            setZoomRange({ tStart: nextStart, tEnd: nextEnd });
-            onStatus(
-              `Zoomed X: ${(nextStart * 1000).toFixed(4)}ms .. ${(nextEnd * 1000).toFixed(4)}ms`,
-            );
+            if (fftOn) {
+              const { fMinHz, fMaxHz } = computeFftFreqRange(screens, fftMap, fftSettings);
+              const fSpan = Math.max(1, fMaxHz - fMinHz);
+              const nextFMin = fMinHz + Math.min(cur.startX, cur.endX) * fSpan;
+              const nextFMax = fMinHz + Math.max(cur.startX, cur.endX) * fSpan;
+              if (nextFMax > nextFMin) {
+                setFftSettings((prev) => ({ ...prev, fMinHz: nextFMin, fMaxHz: nextFMax }));
+                setFMinInput(String(Math.round(nextFMin * 10) / 10));
+                setFMaxInput(String(Math.round(nextFMax * 10) / 10));
+                onStatus(
+                  `Zoomed FFT X: ${formatFreqTick(nextFMin, (nextFMax - nextFMin) / 6)} .. ${formatFreqTick(nextFMax, (nextFMax - nextFMin) / 6)}`,
+                );
+              }
+            } else {
+              const curStart = zoomRange?.tStart ?? 0;
+              const curEnd = zoomRange?.tEnd ?? tStop;
+              const span = curEnd - curStart;
+              const nextStart = curStart + Math.min(cur.startX, cur.endX) * span;
+              const nextEnd = curStart + Math.max(cur.startX, cur.endX) * span;
+              setZoomRange({ tStart: nextStart, tEnd: nextEnd });
+              onStatus(
+                `Zoomed X: ${(nextStart * 1000).toFixed(4)}ms .. ${(nextEnd * 1000).toFixed(4)}ms`,
+              );
+            }
           } else if (
             cur.axis === "y" &&
             rect &&
@@ -428,12 +445,12 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   }, [zoomRange, tStop, screens.length, onStatus]);
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (fftOn || !overlayCanvasRef.current) return;
+    if (!overlayCanvasRef.current) return;
     const rect = overlayCanvasRef.current.getBoundingClientRect();
     const plotW = Math.max(1, rect.width - PLOT_PAD_L - PLOT_PAD_R);
     const norm = Math.max(0, Math.min(1, (e.clientX - rect.left - PLOT_PAD_L) / plotW));
 
-    if (panMode || e.button === 1) {
+    if (!fftOn && (panMode || e.button === 1)) {
       e.preventDefault();
       const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
       const singleH = plotAreaH / Math.max(1, screens.length);
@@ -455,7 +472,13 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     }
 
     const activeZoomAxis: "x" | "y" | null =
-      zoomAxis !== "none" ? zoomAxis : e.shiftKey ? "x" : null;
+      zoomAxis === "y" && fftOn
+        ? null
+        : zoomAxis !== "none"
+        ? zoomAxis
+        : e.shiftKey
+        ? "x"
+        : null;
     if (activeZoomAxis) {
       const plotAreaH = Math.max(40, rect.height - PLOT_PAD_T - PLOT_PAD_B);
       const singleH = plotAreaH / Math.max(1, screens.length);
@@ -664,6 +687,52 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
     [displayedSignals, signals, activeChunks, fftMap, windowMetrics, initialMetrics, x1Norm, x2Norm],
   );
 
+  const fftMeasureRows = useMemo(() => {
+    if (!fftOn) return [];
+    const { fMinHz, fMaxHz } = computeFftFreqRange(screens, fftMap, fftSettings);
+    const fSpan = Math.max(1, fMaxHz - fMinHz);
+    const targetF1 = fMinHz + x1Norm * fSpan;
+    const targetF2 = fMinHz + x2Norm * fSpan;
+    const isDb = fftSettings.scale === "db";
+
+    const toMag = (m: number) => (isDb ? Math.max(-100, 20 * Math.log10(Math.max(m, 1e-5))) : m);
+
+    const snapBin = (spec: FftSpectrum | undefined, targetHz: number) => {
+      if (!spec || spec.frequencies.length === 0) return { f: targetHz, m: 0 };
+      const startBin = fftSettings.hideDc ? 1 : 0;
+      let bestIdx = Math.min(startBin, spec.frequencies.length - 1);
+      let bestDist = Infinity;
+      for (let i = startBin; i < spec.frequencies.length; i++) {
+        const d = Math.abs(spec.frequencies[i] - targetHz);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return { f: spec.frequencies[bestIdx] ?? targetHz, m: toMag(spec.magnitudes[bestIdx] ?? 0) };
+    };
+
+    return displayedSignals.map((name) => {
+      const globalIdx = Math.max(0, signals.indexOf(name));
+      const meta = getSignalStyle(name, globalIdx);
+      const spec = fftMap[name];
+      const b1 = snapBin(spec, targetF1);
+      const b2 = snapBin(spec, targetF2);
+      const stepHint = fSpan / 6;
+      return {
+        name,
+        color: meta.color,
+        f1Str: formatFreqTick(b1.f, stepHint),
+        f2Str: formatFreqTick(b2.f, stepHint),
+        dfStr: formatFreqTick(Math.abs(b2.f - b1.f), stepHint),
+        mag1: b1.m,
+        mag2: b2.m,
+        fundamentalStr: spec?.fundamentalHz ? formatFreqTick(spec.fundamentalHz, Math.max(1, spec.fundamentalHz * 0.01)) : "—",
+        thdPct: spec?.thdPct ?? 0,
+      };
+    });
+  }, [fftOn, screens, fftMap, fftSettings, x1Norm, x2Norm, displayedSignals, signals]);
+
   if (minimized) {
     return (
       <div id="simview-min-bar">
@@ -810,6 +879,9 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
             onClick={() => {
               setZoomRange(null);
               setScreens((prev) => prev.map((s) => ({ ...s, yMin: null, yMax: null })));
+              setFMinInput("0");
+              setFMaxInput("");
+              setFftSettings((prev) => ({ ...prev, fMinHz: 0, fMaxHz: null }));
               setX1Norm(0.25);
               setX2Norm(0.72);
               onStatus("SIMVIEW Fit All (reset X & Y axes)");
@@ -993,53 +1065,82 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
         )}
 
         <div id="sv-measure-bar">
-          <table className="sv-table">
-            <thead>
-              <tr>
-                <th>Signal</th>
-                <th>X1 (ms)</th>
-                <th>X2 (ms)</th>
-                <th>dX (ms)</th>
-                <th>Y1</th>
-                <th>Y2</th>
-                <th>dY</th>
-                <th>AVG</th>
-                <th>RMS</th>
-                <th>Ripple (pk-pk)</th>
-                {fftOn && <th>THD %</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {measureRows.map((row) => (
-                <tr
-                  key={row.name}
-                  title="Double-Click to remove this signal from screen"
-                  style={{ cursor: "pointer" }}
-                  onDoubleClick={() => {
-                    setScreens((prev) =>
-                      prev.map((scr) => ({
-                        ...scr,
-                        signals: scr.signals.filter((s) => s !== row.name),
-                      })),
-                    );
-                    onStatus(`Removed ${row.name} from SIMVIEW screen.`);
-                  }}
-                >
-                  <td style={{ color: row.color }}>{row.name}</td>
-                  <td>{row.x1.toFixed(3)}</td>
-                  <td>{row.x2.toFixed(3)}</td>
-                  <td>{row.dx.toFixed(3)}</td>
-                  <td>{row.y1.toFixed(3)}</td>
-                  <td>{row.y2.toFixed(3)}</td>
-                  <td>{row.dy.toFixed(3)}</td>
-                  <td>{row.avg.toFixed(3)}</td>
-                  <td>{row.rms.toFixed(3)}</td>
-                  <td>{row.ripple.toFixed(3)}</td>
-                  {fftOn && <td>{(row.thdPct ?? 0).toFixed(2)}%</td>}
+          {fftOn ? (
+            <table className="sv-table">
+              <thead>
+                <tr>
+                  <th>Signal</th>
+                  <th>F1</th>
+                  <th>F2</th>
+                  <th>dF</th>
+                  <th>Mag1 ({fftSettings.scale === "db" ? "dB" : "V/A"})</th>
+                  <th>Mag2 ({fftSettings.scale === "db" ? "dB" : "V/A"})</th>
+                  <th>Fundamental</th>
+                  <th>THD %</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {fftMeasureRows.map((row) => (
+                  <tr key={row.name}>
+                    <td style={{ color: row.color }}>{row.name}</td>
+                    <td>{row.f1Str}</td>
+                    <td>{row.f2Str}</td>
+                    <td>{row.dfStr}</td>
+                    <td>{row.mag1.toFixed(2)}</td>
+                    <td>{row.mag2.toFixed(2)}</td>
+                    <td>{row.fundamentalStr}</td>
+                    <td>{row.thdPct.toFixed(2)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="sv-table">
+              <thead>
+                <tr>
+                  <th>Signal</th>
+                  <th>X1 (ms)</th>
+                  <th>X2 (ms)</th>
+                  <th>dX (ms)</th>
+                  <th>Y1</th>
+                  <th>Y2</th>
+                  <th>dY</th>
+                  <th>AVG</th>
+                  <th>RMS</th>
+                  <th>Ripple (pk-pk)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {measureRows.map((row) => (
+                  <tr
+                    key={row.name}
+                    title="Double-Click to remove this signal from screen"
+                    style={{ cursor: "pointer" }}
+                    onDoubleClick={() => {
+                      setScreens((prev) =>
+                        prev.map((scr) => ({
+                          ...scr,
+                          signals: scr.signals.filter((s) => s !== row.name),
+                        })),
+                      );
+                      onStatus(`Removed ${row.name} from SIMVIEW screen.`);
+                    }}
+                  >
+                    <td style={{ color: row.color }}>{row.name}</td>
+                    <td>{row.x1.toFixed(3)}</td>
+                    <td>{row.x2.toFixed(3)}</td>
+                    <td>{row.dx.toFixed(3)}</td>
+                    <td>{row.y1.toFixed(3)}</td>
+                    <td>{row.y2.toFixed(3)}</td>
+                    <td>{row.dy.toFixed(3)}</td>
+                    <td>{row.avg.toFixed(3)}</td>
+                    <td>{row.rms.toFixed(3)}</td>
+                    <td>{row.ripple.toFixed(3)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 

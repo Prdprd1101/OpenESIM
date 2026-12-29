@@ -1,0 +1,1448 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 5e-06,
+    "t_stop": 0.04,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    {
+      "id": "Vdc",
+      "type": "DCSource",
+      "nodes": [
+        "vpos",
+        "gnd"
+      ],
+      "params": {
+        "V": "500.0"
+      }
+    },
+    {
+      "id": "GND1",
+      "type": "Ground",
+      "nodes": [
+        "gnd"
+      ],
+      "params": {}
+    },
+    {
+      "id": "Sa_hi",
+      "type": "IdealSwitch",
+      "nodes": [
+        "vpos",
+        "va",
+        "ga_hi"
+      ],
+      "gate": "ga_hi",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "Sa_lo",
+      "type": "IdealSwitch",
+      "nodes": [
+        "va",
+        "gnd",
+        "ga_lo"
+      ],
+      "gate": "ga_lo",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "NG_ga_hi",
+      "type": "NetLabel",
+      "nodes": [
+        "ga_hi"
+      ],
+      "params": {
+        "Net": "ga_hi"
+      }
+    },
+    {
+      "id": "NG_ga_lo",
+      "type": "NetLabel",
+      "nodes": [
+        "ga_lo"
+      ],
+      "params": {
+        "Net": "ga_lo"
+      }
+    },
+    {
+      "id": "Sb_hi",
+      "type": "IdealSwitch",
+      "nodes": [
+        "vpos",
+        "vb",
+        "gb_hi"
+      ],
+      "gate": "gb_hi",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "Sb_lo",
+      "type": "IdealSwitch",
+      "nodes": [
+        "vb",
+        "gnd",
+        "gb_lo"
+      ],
+      "gate": "gb_lo",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "NG_gb_hi",
+      "type": "NetLabel",
+      "nodes": [
+        "gb_hi"
+      ],
+      "params": {
+        "Net": "gb_hi"
+      }
+    },
+    {
+      "id": "NG_gb_lo",
+      "type": "NetLabel",
+      "nodes": [
+        "gb_lo"
+      ],
+      "params": {
+        "Net": "gb_lo"
+      }
+    },
+    {
+      "id": "Sc_hi",
+      "type": "IdealSwitch",
+      "nodes": [
+        "vpos",
+        "vc",
+        "gc_hi"
+      ],
+      "gate": "gc_hi",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "Sc_lo",
+      "type": "IdealSwitch",
+      "nodes": [
+        "vc",
+        "gnd",
+        "gc_lo"
+      ],
+      "gate": "gc_lo",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "NG_gc_hi",
+      "type": "NetLabel",
+      "nodes": [
+        "gc_hi"
+      ],
+      "params": {
+        "Net": "gc_hi"
+      }
+    },
+    {
+      "id": "NG_gc_lo",
+      "type": "NetLabel",
+      "nodes": [
+        "gc_lo"
+      ],
+      "params": {
+        "Net": "gc_lo"
+      }
+    },
+    {
+      "id": "Ra",
+      "type": "Resistor",
+      "nodes": [
+        "va",
+        "n_y"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "Rb",
+      "type": "Resistor",
+      "nodes": [
+        "vb",
+        "n_y"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "Rc",
+      "type": "Resistor",
+      "nodes": [
+        "vc",
+        "n_y"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "VD_A",
+      "type": "DiffVoltageProbe",
+      "nodes": [
+        "va",
+        "n_y"
+      ],
+      "params": {
+        "Name": "Va"
+      }
+    },
+    {
+      "id": "VD_B",
+      "type": "DiffVoltageProbe",
+      "nodes": [
+        "vb",
+        "n_y"
+      ],
+      "params": {
+        "Name": "Vb"
+      }
+    },
+    {
+      "id": "VD_C",
+      "type": "DiffVoltageProbe",
+      "nodes": [
+        "vc",
+        "n_y"
+      ],
+      "params": {
+        "Name": "Vc"
+      }
+    },
+    {
+      "id": "SIN_A",
+      "type": "SineSource",
+      "nodes": [
+        "ref_a"
+      ],
+      "params": {
+        "amp": "0.8",
+        "freq": "50",
+        "phase_deg": "0"
+      }
+    },
+    {
+      "id": "PWM_A",
+      "type": "PWMGate",
+      "nodes": [
+        "ref_a",
+        "ga_hi"
+      ],
+      "params": {
+        "freq": "5000",
+        "carrier_min": "-1",
+        "carrier_max": "1"
+      }
+    },
+    {
+      "id": "NOT_A",
+      "type": "NotGate",
+      "nodes": [
+        "ga_hi",
+        "ga_lo"
+      ],
+      "params": {}
+    },
+    {
+      "id": "NET_A_HI",
+      "type": "NetLabel",
+      "nodes": [
+        "ga_hi"
+      ],
+      "params": {
+        "Net": "ga_hi"
+      }
+    },
+    {
+      "id": "NET_A_LO",
+      "type": "NetLabel",
+      "nodes": [
+        "ga_lo"
+      ],
+      "params": {
+        "Net": "ga_lo"
+      }
+    },
+    {
+      "id": "SIN_B",
+      "type": "SineSource",
+      "nodes": [
+        "ref_b"
+      ],
+      "params": {
+        "amp": "0.8",
+        "freq": "50",
+        "phase_deg": "-120"
+      }
+    },
+    {
+      "id": "PWM_B",
+      "type": "PWMGate",
+      "nodes": [
+        "ref_b",
+        "gb_hi"
+      ],
+      "params": {
+        "freq": "5000",
+        "carrier_min": "-1",
+        "carrier_max": "1"
+      }
+    },
+    {
+      "id": "NOT_B",
+      "type": "NotGate",
+      "nodes": [
+        "gb_hi",
+        "gb_lo"
+      ],
+      "params": {}
+    },
+    {
+      "id": "NET_B_HI",
+      "type": "NetLabel",
+      "nodes": [
+        "gb_hi"
+      ],
+      "params": {
+        "Net": "gb_hi"
+      }
+    },
+    {
+      "id": "NET_B_LO",
+      "type": "NetLabel",
+      "nodes": [
+        "gb_lo"
+      ],
+      "params": {
+        "Net": "gb_lo"
+      }
+    },
+    {
+      "id": "SIN_C",
+      "type": "SineSource",
+      "nodes": [
+        "ref_c"
+      ],
+      "params": {
+        "amp": "0.8",
+        "freq": "50",
+        "phase_deg": "-240"
+      }
+    },
+    {
+      "id": "PWM_C",
+      "type": "PWMGate",
+      "nodes": [
+        "ref_c",
+        "gc_hi"
+      ],
+      "params": {
+        "freq": "5000",
+        "carrier_min": "-1",
+        "carrier_max": "1"
+      }
+    },
+    {
+      "id": "NOT_C",
+      "type": "NotGate",
+      "nodes": [
+        "gc_hi",
+        "gc_lo"
+      ],
+      "params": {}
+    },
+    {
+      "id": "NET_C_HI",
+      "type": "NetLabel",
+      "nodes": [
+        "gc_hi"
+      ],
+      "params": {
+        "Net": "gc_hi"
+      }
+    },
+    {
+      "id": "NET_C_LO",
+      "type": "NetLabel",
+      "nodes": [
+        "gc_lo"
+      ],
+      "params": {
+        "Net": "gc_lo"
+      }
+    },
+    {
+      "id": "SIM1",
+      "type": "SimControl",
+      "nodes": [],
+      "params": {
+        "dt": "5u",
+        "T_total": "40m",
+        "Solver": "tr_bdf2"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "SIN_A",
+      "type": "SineSource",
+      "in": [],
+      "out": "ref_a",
+      "params": {
+        "amp": 0.8,
+        "freq": 50.0,
+        "phase_deg": 0.0
+      }
+    },
+    {
+      "id": "PWM_A",
+      "type": "PWM",
+      "in": [
+        "ref_a"
+      ],
+      "out": "ga_hi",
+      "params": {
+        "freq": 5000.0,
+        "carrier_min": -1.0,
+        "carrier_max": 1.0
+      }
+    },
+    {
+      "id": "NOT_A",
+      "type": "NotGate",
+      "in": [
+        "ga_hi"
+      ],
+      "out": "ga_lo",
+      "params": {}
+    },
+    {
+      "id": "SIN_B",
+      "type": "SineSource",
+      "in": [],
+      "out": "ref_b",
+      "params": {
+        "amp": 0.8,
+        "freq": 50.0,
+        "phase_deg": -120.0
+      }
+    },
+    {
+      "id": "PWM_B",
+      "type": "PWM",
+      "in": [
+        "ref_b"
+      ],
+      "out": "gb_hi",
+      "params": {
+        "freq": 5000.0,
+        "carrier_min": -1.0,
+        "carrier_max": 1.0
+      }
+    },
+    {
+      "id": "NOT_B",
+      "type": "NotGate",
+      "in": [
+        "gb_hi"
+      ],
+      "out": "gb_lo",
+      "params": {}
+    },
+    {
+      "id": "SIN_C",
+      "type": "SineSource",
+      "in": [],
+      "out": "ref_c",
+      "params": {
+        "amp": 0.8,
+        "freq": 50.0,
+        "phase_deg": -240.0
+      }
+    },
+    {
+      "id": "PWM_C",
+      "type": "PWM",
+      "in": [
+        "ref_c"
+      ],
+      "out": "gc_hi",
+      "params": {
+        "freq": 5000.0,
+        "carrier_min": -1.0,
+        "carrier_max": 1.0
+      }
+    },
+    {
+      "id": "NOT_C",
+      "type": "NotGate",
+      "in": [
+        "gc_hi"
+      ],
+      "out": "gc_lo",
+      "params": {}
+    }
+  ],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "Vdc": {
+        "x": 120,
+        "y": 220,
+        "rot": 0,
+        "display": [
+          "V"
+        ]
+      },
+      "GND1": {
+        "x": 120,
+        "y": 380,
+        "rot": 0,
+        "display": []
+      },
+      "Sa_hi": {
+        "x": 240,
+        "y": 140,
+        "rot": 90,
+        "display": []
+      },
+      "Sa_lo": {
+        "x": 240,
+        "y": 300,
+        "rot": 90,
+        "display": []
+      },
+      "NG_ga_hi": {
+        "x": 220,
+        "y": 140,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NG_ga_lo": {
+        "x": 220,
+        "y": 300,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "Sb_hi": {
+        "x": 340,
+        "y": 140,
+        "rot": 90,
+        "display": []
+      },
+      "Sb_lo": {
+        "x": 340,
+        "y": 300,
+        "rot": 90,
+        "display": []
+      },
+      "NG_gb_hi": {
+        "x": 320,
+        "y": 140,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NG_gb_lo": {
+        "x": 320,
+        "y": 300,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "Sc_hi": {
+        "x": 440,
+        "y": 140,
+        "rot": 90,
+        "display": []
+      },
+      "Sc_lo": {
+        "x": 440,
+        "y": 300,
+        "rot": 90,
+        "display": []
+      },
+      "NG_gc_hi": {
+        "x": 420,
+        "y": 140,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NG_gc_lo": {
+        "x": 420,
+        "y": 300,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "Ra": {
+        "x": 600,
+        "y": 160,
+        "rot": 270,
+        "display": [
+          "R"
+        ]
+      },
+      "Rb": {
+        "x": 600,
+        "y": 240,
+        "rot": 270,
+        "display": [
+          "R"
+        ]
+      },
+      "Rc": {
+        "x": 600,
+        "y": 320,
+        "rot": 270,
+        "display": [
+          "R"
+        ]
+      },
+      "VD_A": {
+        "x": 600,
+        "y": 120,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "VD_B": {
+        "x": 600,
+        "y": 200,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "VD_C": {
+        "x": 600,
+        "y": 280,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "SIN_A": {
+        "x": 160,
+        "y": 460,
+        "rot": 0,
+        "display": [
+          "amp",
+          "freq",
+          "phase_deg"
+        ],
+        "label_offset": [
+          -90,
+          0
+        ]
+      },
+      "PWM_A": {
+        "x": 280,
+        "y": 460,
+        "rot": 0,
+        "display": [
+          "freq"
+        ]
+      },
+      "NOT_A": {
+        "x": 400,
+        "y": 520,
+        "rot": 0,
+        "display": []
+      },
+      "NET_A_HI": {
+        "x": 480,
+        "y": 460,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_A_LO": {
+        "x": 480,
+        "y": 520,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "SIN_B": {
+        "x": 160,
+        "y": 600,
+        "rot": 0,
+        "display": [
+          "amp",
+          "freq",
+          "phase_deg"
+        ],
+        "label_offset": [
+          -90,
+          0
+        ]
+      },
+      "PWM_B": {
+        "x": 280,
+        "y": 600,
+        "rot": 0,
+        "display": [
+          "freq"
+        ]
+      },
+      "NOT_B": {
+        "x": 400,
+        "y": 660,
+        "rot": 0,
+        "display": []
+      },
+      "NET_B_HI": {
+        "x": 480,
+        "y": 600,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_B_LO": {
+        "x": 480,
+        "y": 660,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "SIN_C": {
+        "x": 160,
+        "y": 740,
+        "rot": 0,
+        "display": [
+          "amp",
+          "freq",
+          "phase_deg"
+        ],
+        "label_offset": [
+          -90,
+          0
+        ]
+      },
+      "PWM_C": {
+        "x": 280,
+        "y": 740,
+        "rot": 0,
+        "display": [
+          "freq"
+        ]
+      },
+      "NOT_C": {
+        "x": 400,
+        "y": 800,
+        "rot": 0,
+        "display": []
+      },
+      "NET_C_HI": {
+        "x": 480,
+        "y": 740,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_C_LO": {
+        "x": 480,
+        "y": 800,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "SIM1": {
+        "x": 0,
+        "y": 60,
+        "rot": 0,
+        "display": [
+          "dt",
+          "T_total",
+          "Solver"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "id": "w_gnd_s",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            260
+          ],
+          [
+            120,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w_leg_a",
+        "node": "va",
+        "points": [
+          [
+            240,
+            180
+          ],
+          [
+            240,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_leg_b",
+        "node": "vb",
+        "points": [
+          [
+            340,
+            180
+          ],
+          [
+            340,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_leg_c",
+        "node": "vc",
+        "points": [
+          [
+            440,
+            180
+          ],
+          [
+            440,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_vpos_m",
+        "node": "vpos",
+        "points": [
+          [
+            120,
+            180
+          ],
+          [
+            120,
+            80
+          ],
+          [
+            440,
+            80
+          ],
+          [
+            440,
+            100
+          ]
+        ]
+      },
+      {
+        "id": "w_vpos_a",
+        "node": "vpos",
+        "points": [
+          [
+            240,
+            80
+          ],
+          [
+            240,
+            100
+          ]
+        ]
+      },
+      {
+        "id": "w_vpos_b",
+        "node": "vpos",
+        "points": [
+          [
+            340,
+            80
+          ],
+          [
+            340,
+            100
+          ]
+        ]
+      },
+      {
+        "id": "w_vneg_m",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            360
+          ],
+          [
+            120,
+            360
+          ],
+          [
+            440,
+            360
+          ],
+          [
+            440,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w_vneg_a",
+        "node": "gnd",
+        "points": [
+          [
+            240,
+            340
+          ],
+          [
+            240,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w_vneg_b",
+        "node": "gnd",
+        "points": [
+          [
+            340,
+            340
+          ],
+          [
+            340,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w_va_r",
+        "node": "va",
+        "points": [
+          [
+            240,
+            200
+          ],
+          [
+            500,
+            200
+          ],
+          [
+            500,
+            160
+          ],
+          [
+            560,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_vb_r",
+        "node": "vb",
+        "points": [
+          [
+            340,
+            240
+          ],
+          [
+            560,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w_vc_r",
+        "node": "vc",
+        "points": [
+          [
+            440,
+            260
+          ],
+          [
+            500,
+            260
+          ],
+          [
+            500,
+            320
+          ],
+          [
+            560,
+            320
+          ]
+        ]
+      },
+      {
+        "id": "w_ny",
+        "node": "n_y",
+        "points": [
+          [
+            640,
+            160
+          ],
+          [
+            680,
+            160
+          ],
+          [
+            680,
+            320
+          ],
+          [
+            640,
+            320
+          ]
+        ]
+      },
+      {
+        "id": "w_ny_b",
+        "node": "n_y",
+        "points": [
+          [
+            640,
+            240
+          ],
+          [
+            680,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w_vda1",
+        "node": "va",
+        "points": [
+          [
+            580,
+            120
+          ],
+          [
+            560,
+            120
+          ],
+          [
+            560,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_vda2",
+        "node": "n_y",
+        "points": [
+          [
+            620,
+            120
+          ],
+          [
+            640,
+            120
+          ],
+          [
+            640,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_vdb1",
+        "node": "vb",
+        "points": [
+          [
+            580,
+            200
+          ],
+          [
+            560,
+            200
+          ],
+          [
+            560,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w_vdb2",
+        "node": "n_y",
+        "points": [
+          [
+            620,
+            200
+          ],
+          [
+            640,
+            200
+          ],
+          [
+            640,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w_vdc1",
+        "node": "vc",
+        "points": [
+          [
+            580,
+            280
+          ],
+          [
+            560,
+            280
+          ],
+          [
+            560,
+            320
+          ]
+        ]
+      },
+      {
+        "id": "w_vdc2",
+        "node": "n_y",
+        "points": [
+          [
+            620,
+            280
+          ],
+          [
+            640,
+            280
+          ],
+          [
+            640,
+            320
+          ]
+        ]
+      },
+      {
+        "id": "w_A_sr",
+        "node": "ref_a",
+        "points": [
+          [
+            180,
+            460
+          ],
+          [
+            260,
+            460
+          ]
+        ]
+      },
+      {
+        "id": "w_A_ho",
+        "node": "ga_hi",
+        "points": [
+          [
+            300,
+            460
+          ],
+          [
+            480,
+            460
+          ]
+        ]
+      },
+      {
+        "id": "w_A_tap",
+        "node": "ga_hi",
+        "points": [
+          [
+            340,
+            460
+          ],
+          [
+            340,
+            520
+          ],
+          [
+            380,
+            520
+          ]
+        ]
+      },
+      {
+        "id": "w_A_lo",
+        "node": "ga_lo",
+        "points": [
+          [
+            420,
+            520
+          ],
+          [
+            480,
+            520
+          ]
+        ]
+      },
+      {
+        "id": "w_B_sr",
+        "node": "ref_b",
+        "points": [
+          [
+            180,
+            600
+          ],
+          [
+            260,
+            600
+          ]
+        ]
+      },
+      {
+        "id": "w_B_ho",
+        "node": "gb_hi",
+        "points": [
+          [
+            300,
+            600
+          ],
+          [
+            480,
+            600
+          ]
+        ]
+      },
+      {
+        "id": "w_B_tap",
+        "node": "gb_hi",
+        "points": [
+          [
+            340,
+            600
+          ],
+          [
+            340,
+            660
+          ],
+          [
+            380,
+            660
+          ]
+        ]
+      },
+      {
+        "id": "w_B_lo",
+        "node": "gb_lo",
+        "points": [
+          [
+            420,
+            660
+          ],
+          [
+            480,
+            660
+          ]
+        ]
+      },
+      {
+        "id": "w_C_sr",
+        "node": "ref_c",
+        "points": [
+          [
+            180,
+            740
+          ],
+          [
+            260,
+            740
+          ]
+        ]
+      },
+      {
+        "id": "w_C_ho",
+        "node": "gc_hi",
+        "points": [
+          [
+            300,
+            740
+          ],
+          [
+            480,
+            740
+          ]
+        ]
+      },
+      {
+        "id": "w_C_tap",
+        "node": "gc_hi",
+        "points": [
+          [
+            340,
+            740
+          ],
+          [
+            340,
+            800
+          ],
+          [
+            380,
+            800
+          ]
+        ]
+      },
+      {
+        "id": "w_C_lo",
+        "node": "gc_lo",
+        "points": [
+          [
+            420,
+            800
+          ],
+          [
+            480,
+            800
+          ]
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "lb_NG_ga_hi",
+        "node": "ga_hi",
+        "x": 220,
+        "y": 140,
+        "rot": 180
+      },
+      {
+        "id": "lb_NG_ga_lo",
+        "node": "ga_lo",
+        "x": 220,
+        "y": 300,
+        "rot": 180
+      },
+      {
+        "id": "lb_NG_gb_hi",
+        "node": "gb_hi",
+        "x": 320,
+        "y": 140,
+        "rot": 180
+      },
+      {
+        "id": "lb_NG_gb_lo",
+        "node": "gb_lo",
+        "x": 320,
+        "y": 300,
+        "rot": 180
+      },
+      {
+        "id": "lb_NG_gc_hi",
+        "node": "gc_hi",
+        "x": 420,
+        "y": 140,
+        "rot": 180
+      },
+      {
+        "id": "lb_NG_gc_lo",
+        "node": "gc_lo",
+        "x": 420,
+        "y": 300,
+        "rot": 180
+      },
+      {
+        "id": "lb_NET_A_HI",
+        "node": "ga_hi",
+        "x": 480,
+        "y": 460,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_A_LO",
+        "node": "ga_lo",
+        "x": 480,
+        "y": 520,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_B_HI",
+        "node": "gb_hi",
+        "x": 480,
+        "y": 600,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_B_LO",
+        "node": "gb_lo",
+        "x": 480,
+        "y": 660,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_C_HI",
+        "node": "gc_hi",
+        "x": 480,
+        "y": 740,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_C_LO",
+        "node": "gc_lo",
+        "x": 480,
+        "y": 800,
+        "rot": 0
+      }
+    ],
+    "annotations": [
+      {
+        "id": "ann_title",
+        "kind": "text",
+        "x": -80,
+        "y": 20,
+        "text": "Inverter 3-Phase SPWM + R Load (500V DC, 50Hz / 5kHz, R=10)",
+        "color": "#000000",
+        "fontSize": 13
+      }
+    ]
+  },
+  "probes": [
+    "Va",
+    "Vb",
+    "Vc"
+  ]
+}

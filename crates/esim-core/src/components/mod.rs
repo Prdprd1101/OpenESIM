@@ -1,6 +1,7 @@
 //! Native Rust Component Trait and Electrical Models (Phase 2: Backward Euler + TR-BDF2).
 
 pub mod active;
+pub mod mechanical;
 pub mod motors;
 pub mod passive;
 pub mod sources;
@@ -91,4 +92,17 @@ pub trait Component: Send + Sync {
 
     /// Restore internal state previously captured by `snapshot_state`.
     fn restore_state(&mut self, _state: &[f64]) {}
+
+    /// Optional mechanical shaft net name for rotational machines (`DCMotor`, `PMSM`, `InductionMotor`, `BLDC`).
+    fn shaft_net(&self) -> Option<&str> {
+        None
+    }
+
+    /// Apply external reflected rotational mechanics `(j_ext, b_ext, t_load_ext)` from a connected `MechanicalShaftNetwork`.
+    fn set_external_mechanics(&mut self, _j_ext: f64, _b_ext: f64, _t_load_ext: f64) {}
+
+    /// Return current mechanical shaft state `(omega_rad_s, theta_mech_rad, torque_nm)` if this is a motor.
+    fn mechanical_state(&self) -> Option<(f64, f64, f64)> {
+        None
+    }
 }

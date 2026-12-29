@@ -215,6 +215,16 @@ pub fn lint_circuit_with_base_dir(
                     driven_gate_signals.insert(c_alias.trim().to_string());
                 }
             }
+            "Encoder" => {
+                driven_gate_signals.insert(format!("{}.b", ctrl.id));
+                driven_gate_signals.insert(format!("{}.z", ctrl.id));
+                if let Some(b_alias) = ctrl.param_str(&["out_b", "b_out"]) {
+                    driven_gate_signals.insert(b_alias.trim().to_string());
+                }
+                if let Some(z_alias) = ctrl.param_str(&["out_z", "z_out"]) {
+                    driven_gate_signals.insert(z_alias.trim().to_string());
+                }
+            }
             _ => {}
         }
     }
@@ -240,11 +250,53 @@ pub fn lint_circuit_with_base_dir(
     let mut node_pins: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut voltage_sources: Vec<(&str, &str, &str)> = Vec::new();
     let mut f_sw_max: f64 = 0.0;
+    let mut shaft_nodes: HashSet<String> = HashSet::new();
 
     for comp in &canonical.electrical {
-        for n in &comp.nodes {
-            if !is_ground_node(n) {
-                node_pins.entry(n.clone()).or_default().push(comp.id.clone());
+        // Mechanical components & optional motor shaft pins live in the mechanical domain,
+        // NOT in the electrical MNA node_pins graph (so they never trigger electrical FLOATING_NODE).
+        match comp.comp_type.as_str() {
+            "MechanicalLoad" => {
+                if let Some(s) = comp.nodes.first().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                    shaft_nodes.insert(s.to_string());
+                }
+                continue;
+            }
+            "Inertia" | "Gearbox" => {
+                for n in &comp.nodes {
+                    let nt = n.trim();
+                    if !nt.is_empty() {
+                        shaft_nodes.insert(nt.to_string());
+                    }
+                }
+                continue;
+            }
+            "DCMotor" => {
+                for n in comp.nodes.iter().take(2) {
+                    if !is_ground_node(n) {
+                        node_pins.entry(n.clone()).or_default().push(comp.id.clone());
+                    }
+                }
+                if let Some(s) = comp.nodes.get(2).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                    shaft_nodes.insert(s.to_string());
+                }
+            }
+            "PMSM" | "InductionMotor" | "BLDC" => {
+                for n in comp.nodes.iter().take(3) {
+                    if !is_ground_node(n) {
+                        node_pins.entry(n.clone()).or_default().push(comp.id.clone());
+                    }
+                }
+                if let Some(s) = comp.nodes.get(3).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                    shaft_nodes.insert(s.to_string());
+                }
+            }
+            _ => {
+                for n in &comp.nodes {
+                    if !is_ground_node(n) {
+                        node_pins.entry(n.clone()).or_default().push(comp.id.clone());
+                    }
+                }
             }
         }
 
@@ -724,8 +776,19 @@ pub fn lint_circuit_with_base_dir(
                         known_signals.insert(format!("{}.{}", comp.id, s));
                     }
                 }
+                "DCMotor" => {
+                    for s in ["speed_rpm", "rpm", "omega", "omega_m", "torque_nm", "torque_e", "theta_m"] {
+                        known_signals.insert(format!("{}.{}", comp.id, s));
+                    }
+                }
+                "Battery" => {
+                    known_signals.insert(format!("{}.soc", comp.id));
+                }
                 _ => {}
             }
+        }
+        for s in &shaft_nodes {
+            known_signals.insert(s.clone());
         }
         for comp in &circuit.electrical {
             if is_diff_voltage_probe_type(&comp.comp_type) {
@@ -757,6 +820,17 @@ pub fn lint_circuit_with_base_dir(
                     }
                     if let Some(c_alias) = ctrl.param_str(&["out_c", "c_out"]) {
                         known_signals.insert(c_alias.trim().to_string());
+                    }
+                }
+                "Encoder" => {
+                    for s in ["b", "z"] {
+                        known_signals.insert(format!("{}.{}", ctrl.id, s));
+                    }
+                    if let Some(b_alias) = ctrl.param_str(&["out_b", "b_out"]) {
+                        known_signals.insert(b_alias.trim().to_string());
+                    }
+                    if let Some(z_alias) = ctrl.param_str(&["out_z", "z_out"]) {
+                        known_signals.insert(z_alias.trim().to_string());
                     }
                 }
                 _ => {}
@@ -921,6 +995,8 @@ pub fn lint_circuit_with_base_dir(
                     | "SawtoothVoltageSource"
                     | "MultiStepVoltageSource"
                     | "VoltageNoiseSource"
+                    | "Battery"
+                    | "PVPanel"
             )
         })
         .map(|c| c.id.as_str())
@@ -985,6 +1061,77 @@ pub fn lint_circuit_with_base_dir(
         }
     }
 
+    // 6. [V1.3-03] Layout Pin-Mismatch Check for Add vs Sum blocks (warning only — never blocks headless AI)
+    if !circuit.layout.components.is_empty() && !circuit.layout.wires.is_empty() {
+        let mut wire_pts: HashSet<(i32, i32)> = HashSet::new();
+        for w in &circuit.layout.wires {
+            for pt in &w.points {
+                wire_pts.insert((pt[0], pt[1]));
+            }
+        }
+        let transform_pin = |cx: i32, cy: i32, rot: i32, flip_x: bool, dx: i32, dy: i32| -> (i32, i32) {
+            let fx = if flip_x { -dx } else { dx };
+            let r = rot.rem_euclid(360);
+            let (rx, ry) = match r {
+                90 => (-dy, fx),
+                180 => (-fx, -dy),
+                270 => (dy, -fx),
+                _ => (fx, dy),
+            };
+            (cx + rx, cy + ry)
+        };
+        let mut checked_ids: HashSet<String> = HashSet::new();
+        let candidates: Vec<(String, String)> = circuit
+            .controls
+            .iter()
+            .filter(|c| c.block_type == "Add" || c.block_type == "Sum")
+            .map(|c| (c.id.clone(), c.block_type.clone()))
+            .chain(
+                circuit
+                    .electrical
+                    .iter()
+                    .filter(|c| c.comp_type == "Add" || c.comp_type == "Sum")
+                    .map(|c| (c.id.clone(), c.comp_type.clone())),
+            )
+            .collect();
+
+        for (id, kind) in candidates {
+            if !checked_ids.insert(id.clone()) {
+                continue;
+            }
+            let Some(cl) = circuit.layout.components.get(&id) else {
+                continue;
+            };
+            let flip_x = cl.flip_x.unwrap_or(false);
+            let expected_offsets: &[(i32, i32)] = if kind == "Add" {
+                &[(-40, -20), (-40, 20), (40, 0)]
+            } else {
+                &[(-20, 0), (0, 20), (20, 0)]
+            };
+            let touched_pins = expected_offsets
+                .iter()
+                .filter(|&&(dx, dy)| wire_pts.contains(&transform_pin(cl.x, cl.y, cl.rot, flip_x, dx, dy)))
+                .count();
+            let has_nearby_wire = wire_pts
+                .iter()
+                .any(|&(wx, wy)| (wx - cl.x).abs() <= 60 && (wy - cl.y).abs() <= 60);
+            if touched_pins == 0 && has_nearby_wire {
+                diagnostics.push(LintDiagnostic {
+                    code: "PIN_MISMATCH_LAYOUT".to_string(),
+                    severity: "warning".to_string(),
+                    message: format!(
+                        "{} block '{}' has nearby wires in layout that do not touch its actual pin coordinates. Check whether 'Add' vs 'Sum' pin geometry was swapped.",
+                        kind, id
+                    ),
+                    target_type: "component".to_string(),
+                    target_id: Some(id),
+                    node: None,
+                    line: None,
+                });
+            }
+        }
+    }
+
     diagnostics
 }
 
@@ -995,8 +1142,8 @@ fn numeric_param_keys_for_electrical(comp_type: &str) -> &'static [&'static str]
         "Capacitor" => &["c", "C", "v_init", "V_init"],
         "DCSource" => &["v", "V"],
         "ACSource" | "ACVoltageSource" => &[
-            "v_amp", "V_amp", "amp", "Amp", "v_peak", "v_rms", "V_rms", "vrms", "v", "V", "freq",
-            "Freq", "f", "phase_deg", "phase", "Phase", "offset", "v_dc", "dc", "DC",
+            "v_amp", "V_amp", "Vpk", "vpk", "amp", "Amp", "v_peak", "v_rms", "V_rms", "vrms", "v",
+            "V", "freq", "Freq", "f", "phase_deg", "phase", "Phase", "offset", "v_dc", "dc", "DC",
         ],
         "PulseVoltageSource" => &[
             "v_low", "V_low", "vlow", "v_high", "V_high", "vhigh", "freq", "Freq", "duty", "Duty",
@@ -1007,7 +1154,18 @@ fn numeric_param_keys_for_electrical(comp_type: &str) -> &'static [&'static str]
             "Phase", "v_th", "Vth", "vth", "v_gs_th",
         ],
         "IdealDiode" => &["r_on", "Ron", "ron", "r_off", "Roff", "roff", "v_f", "Vf", "vf"],
-        "PWMGate" => &["Freq", "freq", "Duty", "duty", "Phase", "phase"],
+        "PWMGate" => &[
+            "Freq",
+            "freq",
+            "Duty",
+            "duty",
+            "Phase",
+            "phase",
+            "invert",
+            "dead_time",
+            "DeadTime",
+            "t_dead",
+        ],
         "SimControl" => &[
             "dt",
             "dt_max",
@@ -1024,6 +1182,12 @@ fn numeric_param_keys_for_electrical(comp_type: &str) -> &'static [&'static str]
         "PMSM" => &["rs", "Rs", "ld", "Ld", "lq", "Lq", "psi_f", "p", "P", "j", "J", "b", "B", "t_load", "T_load"],
         "InductionMotor" | "IM" => &["rs", "Rs", "rr", "Rr", "ls", "Ls", "lr", "Lr", "lm", "Lm", "p", "P", "j", "J", "b", "B", "t_load", "T_load"],
         "BLDC" => &["rs", "Rs", "ls", "Ls", "ke", "Ke", "kt", "Kt", "p", "P", "j", "J", "b", "B", "t_load", "T_load"],
+        "DCMotor" => &["ra", "Ra", "la", "La", "ke", "Ke", "kt", "Kt", "j", "J", "b", "B", "t_load", "T_load"],
+        "Battery" => &["v_oc", "V_oc", "r_int", "R_int", "capacity_ah", "soc_init"],
+        "PVPanel" => &["v_oc", "V_oc", "i_sc", "I_sc", "v_mp", "V_mp", "i_mp", "I_mp", "irradiance", "temp_c"],
+        "MechanicalLoad" => &["t_const", "T_const", "b_viscous", "B_viscous", "k_quad", "K_quad"],
+        "Inertia" => &["j", "J", "b", "B"],
+        "Gearbox" => &["ratio", "Ratio", "n", "N", "efficiency", "Efficiency", "eta"],
         "Transformer" => &["n", "N", "ratio", "lm", "Lm", "r_pri", "r_sec"],
         _ => &[],
     }
@@ -1801,5 +1965,103 @@ mod tests {
                 && d.target_id.as_deref() == Some("VP_float")
                 && d.node.as_deref() == Some("net_99")
         }));
+    }
+
+    #[test]
+    fn test_pin_mismatch_layout_warning_add_vs_sum() {
+        use crate::schema::{ComponentLayout, WireLayout};
+        let mut layout = Layout::default();
+        // Placed at (200, 200) as `Add` (pins at (160,180), (160,220), (240,200)),
+        // but wires still target old `Sum` coordinates (180,200), (200,220), (220,200)!
+        layout.components.insert(
+            "SUM1".into(),
+            ComponentLayout {
+                x: 200,
+                y: 200,
+                rot: 0,
+                flip_x: None,
+                display: vec![],
+                label_offset: None,
+                label_color: None,
+                font_size: None,
+                extra: BTreeMap::new(),
+            },
+        );
+        layout.wires.push(WireLayout {
+            id: "w1".into(),
+            node: "a".into(),
+            points: vec![[120, 200], [180, 200]],
+            color: None,
+            extra: BTreeMap::new(),
+        });
+        layout.wires.push(WireLayout {
+            id: "w2".into(),
+            node: "err".into(),
+            points: vec![[220, 200], [280, 200]],
+            color: None,
+            extra: BTreeMap::new(),
+        });
+
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 10e-6,
+                t_stop: 1e-3,
+                solver: "backward_euler".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(5.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vin".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![
+                crate::schema::ControlBlockDef {
+                    id: "C1".into(),
+                    block_type: "Constant".into(),
+                    inputs: vec![],
+                    out: "a".into(),
+                    params: [("value".into(), ParamValue::from(1.0))].into_iter().collect(),
+                },
+                crate::schema::ControlBlockDef {
+                    id: "SUM1".into(),
+                    block_type: "Add".into(),
+                    inputs: vec!["a".into(), "vin".into()],
+                    out: "err".into(),
+                    params: BTreeMap::new(),
+                },
+            ],
+            mcu: vec![],
+            layout,
+            probes: vec![],
+        };
+
+        let res = lint_circuit_result(&circuit);
+        // Must be warning (valid == true), NOT error (never blocks headless AI)
+        assert!(res.valid, "PIN_MISMATCH_LAYOUT must be warning, not error: {:?}", res.diagnostics);
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.code == "PIN_MISMATCH_LAYOUT" && d.severity == "warning" && d.target_id.as_deref() == Some("SUM1")),
+            "Expected PIN_MISMATCH_LAYOUT warning for SUM1, got {:?}",
+            res.diagnostics
+        );
     }
 }

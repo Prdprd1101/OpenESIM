@@ -354,6 +354,7 @@ impl ControlBlock for ComparatorBlock {
 
 /// PWM / Carrier block: compares modulation input `in[0]` against a triangle/sawtooth carrier
 /// of frequency `freq` (range `[carrier_min, carrier_max]`, default `[0.0, 1.0]`).
+/// Supports `invert` (complementary output) and `dead_time` (rising-edge turn-on delay in seconds).
 pub struct PwmBlock {
     id: String,
     inputs: Vec<String>,
@@ -364,6 +365,10 @@ pub struct PwmBlock {
     carrier_max: f64,
     sawtooth: bool,
     invert: bool,
+    dead_time: f64,
+    prev_raw: Option<bool>,
+    rise_time: Option<f64>,
+    out_state: bool,
 }
 
 impl PwmBlock {
@@ -384,6 +389,10 @@ impl PwmBlock {
             .param_f64(&["invert", "complementary"])
             .map(|v| v > 0.5)
             .unwrap_or(false);
+        let dead_time = def
+            .param_f64(&["dead_time", "DeadTime", "t_dead"])
+            .unwrap_or(0.0)
+            .max(0.0);
         Self {
             id: def.id.clone(),
             inputs: def.inputs.clone(),
@@ -394,6 +403,10 @@ impl PwmBlock {
             carrier_max,
             sawtooth,
             invert,
+            dead_time,
+            prev_raw: None,
+            rise_time: None,
+            out_state: false,
         }
     }
 
@@ -438,15 +451,38 @@ impl ControlBlock for PwmBlock {
     fn output(&self) -> &str {
         &self.out
     }
+    fn reset(&mut self) {
+        self.prev_raw = None;
+        self.rise_time = None;
+        self.out_state = false;
+    }
     fn evaluate(&mut self, signals: &HashMap<String, f64>, _dt: f64, time: f64) -> f64 {
         let mod_val = self.read_mod_input(signals);
         let carrier = self.carrier_value(time);
-        let high = if self.invert {
+        let raw_high = if self.invert {
             mod_val < carrier
         } else {
             mod_val >= carrier
         };
-        if high { 1.0 } else { 0.0 }
+        if self.dead_time <= 0.0 {
+            return if raw_high { 1.0 } else { 0.0 };
+        }
+        if !raw_high {
+            self.out_state = false;
+            self.rise_time = None;
+        } else {
+            if self.prev_raw != Some(true) {
+                self.rise_time = Some(time);
+                self.out_state = false;
+            }
+            if let Some(t_r) = self.rise_time {
+                if time - t_r >= self.dead_time - 1e-12 {
+                    self.out_state = true;
+                }
+            }
+        }
+        self.prev_raw = Some(raw_high);
+        if self.out_state { 1.0 } else { 0.0 }
     }
 
     /// Zero-Crossing / Switch Interpolation: finds the exact intersection of `mod_val`
@@ -480,6 +516,14 @@ impl ControlBlock for PwmBlock {
         let base_cycle = (shifted / period).floor();
 
         let mut best: Option<f64> = None;
+        if self.dead_time > 0.0 && !self.out_state {
+            if let Some(t_r) = self.rise_time {
+                let cand = t_r + self.dead_time;
+                if cand > t_lo && cand <= t_hi {
+                    best = Some(cand);
+                }
+            }
+        }
         for dc in 0..=2 {
             let c = base_cycle + (dc as f64);
             let t_cycle_start = c * period - phase_sec;

@@ -10,8 +10,9 @@ use crate::controls::blocks::{
 };
 use crate::controls::digital_math::{
     BinaryMathBlock, BinaryMathOp, Counter8BitBlock, DFlipFlopBlock, DeadTimeBlock,
-    DifferentiatorBlock, LimiterBlock, LogicGateBlock, LogicGateKind, LowPassFilterBlock,
-    MultiplexerBlock, SrLatchBlock, UnaryMathBlock, UnaryMathOp,
+    DifferentiatorBlock, EncoderBlock, LimiterBlock, LogicGateBlock, LogicGateKind,
+    LowPassFilterBlock, MultiplexerBlock, SpeedTorqueSensorBlock, SrLatchBlock, UnaryMathBlock,
+    UnaryMathOp,
 };
 use crate::schema::ControlBlockDef;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -125,6 +126,8 @@ impl ControlGraph {
                 "SRLatch" => Box::new(SrLatchBlock::from_def(def)),
                 "Multiplexer" | "Mux" => Box::new(MultiplexerBlock::from_def(def)),
                 "DeadTime" => Box::new(DeadTimeBlock::from_def(def)),
+                "SpeedTorqueSensor" => Box::new(SpeedTorqueSensorBlock::from_def(def)),
+                "Encoder" => Box::new(EncoderBlock::from_def(def)),
                 "Gain" => Box::new(GainBlock::from_def(def)),
                 "Integrator" | "Int" => Box::new(IntegratorBlock::from_def(def)),
                 "PI" | "PIController" => Box::new(PiBlock::from_def(def)),
@@ -640,5 +643,73 @@ mod tests {
         s.insert("rst".into(), 1.0);
         seq_graph.evaluate_step(&mut s, 1e-6, 7e-6);
         assert_eq!(s["cnt"], 0.0);
+    }
+
+    #[test]
+    fn test_pwm_block_complementary_dead_time_no_shoot_through() {
+        // [V1.3-02]: Complementary pair PWM_HI (invert=0, dead_time=2us) + PWM_LO (invert=1, dead_time=2us)
+        // must NEVER have HI == 1 && LO == 1 simultaneously, and must exhibit dead-band (0, 0) at edges.
+        let defs = vec![
+            def("Duty", "Constant", &[], "d_ref", &[("value", 0.5)]),
+            def(
+                "PWM_HI",
+                "PWM",
+                &["d_ref"],
+                "g_hi",
+                &[
+                    ("freq", 20_000.0),
+                    ("carrier_min", 0.0),
+                    ("carrier_max", 1.0),
+                    ("invert", 0.0),
+                    ("dead_time", 2e-6),
+                ],
+            ),
+            def(
+                "PWM_LO",
+                "PWM",
+                &["d_ref"],
+                "g_lo",
+                &[
+                    ("freq", 20_000.0),
+                    ("carrier_min", 0.0),
+                    ("carrier_max", 1.0),
+                    ("invert", 1.0),
+                    ("dead_time", 2e-6),
+                ],
+            ),
+        ];
+        let mut graph = ControlGraph::from_defs(&defs).unwrap();
+        let mut sigs = HashMap::new();
+        let dt = 0.5e-6_f64;
+        let mut both_low_steps = 0usize;
+        let mut hi_steps = 0usize;
+        let mut lo_steps = 0usize;
+
+        for k in 0..400 {
+            let t = k as f64 * dt; // 200 us = 4 cycles @ 20 kHz
+            graph.evaluate_step(&mut sigs, dt, t);
+            let hi = sigs["g_hi"] >= 0.5;
+            let lo = sigs["g_lo"] >= 0.5;
+            assert!(
+                !(hi && lo),
+                "Shoot-through detected at step {} (t={:.6}s): HI=1 and LO=1 simultaneously!",
+                k,
+                t
+            );
+            if !hi && !lo {
+                both_low_steps += 1;
+            } else if hi {
+                hi_steps += 1;
+            } else {
+                lo_steps += 1;
+            }
+        }
+        assert!(hi_steps > 50, "Expected HI active steps, got {}", hi_steps);
+        assert!(lo_steps > 50, "Expected LO active steps, got {}", lo_steps);
+        assert!(
+            both_low_steps >= 16,
+            "Expected dead-time (both low) steps across 4 cycles, got {}",
+            both_low_steps
+        );
     }
 }

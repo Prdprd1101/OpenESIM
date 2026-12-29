@@ -61,11 +61,11 @@ import {
   markActiveDocClean,
   moveAnnotationsInActiveDoc,
   moveSelectedGroupInActiveDoc,
+  openCircuitInNewTab,
   pasteComponentsIntoActiveDoc,
   pushUndoForActiveDoc,
   redoActiveDoc,
   renameActiveDocAndMarkClean,
-  resetActiveDocToBlank,
   rotateSelectedGroupInActiveDoc,
   switchActiveDoc,
   undoActiveDoc,
@@ -773,12 +773,9 @@ export const App: React.FC = () => {
     [workspace.docs, finalizeCloseTab],
   );
 
-  const runNewBlankDocument = useCallback(() => {
-    void clearAutosave(activeDoc.id);
+  const handleNewBlankTab = useCallback(() => {
     releaseCurrentRun();
-    setWorkspace((ws) => resetActiveDocToBlank(ws));
-    setDocFilePaths({});
-    setDocBaseDirs({});
+    setWorkspace((ws) => addBlankTab(ws));
     setSim(createInitialSimState());
     setDiagDialog(null);
     setUi((u) => ({
@@ -791,20 +788,9 @@ export const App: React.FC = () => {
       wireStart: null,
       simviewOpen: false,
       simviewMinimized: false,
-      statusMessage: "Created new blank schematic (untitled.esim.json).",
+      statusMessage: "Created new schematic tab.",
     }));
-  }, [activeDoc.id, releaseCurrentRun]);
-
-  const handleNewBlankTab = useCallback(() => {
-    if (activeDoc.dirty) {
-      setPendingDirtyAction({
-        promptText: `Save changes to ${activeDoc.fileName} before creating a new schematic?`,
-        run: runNewBlankDocument,
-      });
-      return;
-    }
-    runNewBlankDocument();
-  }, [activeDoc.dirty, activeDoc.fileName, runNewBlankDocument]);
+  }, [releaseCurrentRun]);
 
   const runOpenCircuitDialog = useCallback(async () => {
     if (isDesktop) {
@@ -812,9 +798,12 @@ export const App: React.FC = () => {
         const opened = await openCircuitJsonDialog();
         if (!opened) return;
         releaseCurrentRun();
-        setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: opened.filePath }));
-        setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: extractDirName(opened.filePath) }));
-        setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, opened.fileName, opened.circuit));
+        setWorkspace((ws) => {
+          const { state, docId } = openCircuitInNewTab(ws, opened.fileName, opened.circuit);
+          setDocFilePaths((prev) => ({ ...prev, [docId]: opened.filePath }));
+          setDocBaseDirs((prev) => ({ ...prev, [docId]: extractDirName(opened.filePath) }));
+          return state;
+        });
         setSim(createInitialSimState());
         setUi((u) => ({
           ...u,
@@ -832,18 +821,11 @@ export const App: React.FC = () => {
       return;
     }
     fileInputRef.current?.click();
-  }, [activeDoc.id, isDesktop, releaseCurrentRun, handleFitToPage, setStatus]);
+  }, [isDesktop, releaseCurrentRun, handleFitToPage, setStatus]);
 
   const handleOpenCircuitPrompt = useCallback(async () => {
-    if (activeDoc.dirty) {
-      setPendingDirtyAction({
-        promptText: `Save changes to ${activeDoc.fileName} before opening another schematic?`,
-        run: () => void runOpenCircuitDialog(),
-      });
-      return;
-    }
     await runOpenCircuitDialog();
-  }, [activeDoc.dirty, activeDoc.fileName, runOpenCircuitDialog]);
+  }, [runOpenCircuitDialog]);
 
   const handleReloadActiveFileFromDisk = useCallback(async () => {
     const filePath = docFilePaths[activeDoc.id];
@@ -972,12 +954,44 @@ export const App: React.FC = () => {
 
   const handleLoadExample = useCallback(
     (fileName: string, template: typeof BUCK_CLOSED_LOOP_PI_EXAMPLE) => {
-      const doLoad = () => {
+      releaseCurrentRun();
+      const cloned = structuredClone(template);
+      setWorkspace((ws) => {
+        const { state, docId } = openCircuitInNewTab(ws, fileName, cloned);
+        setDocFilePaths((prev) => ({ ...prev, [docId]: undefined }));
+        setDocBaseDirs((prev) => ({ ...prev, [docId]: undefined }));
+        return state;
+      });
+      setSim(createInitialSimState());
+      setDiagDialog(null);
+      setUi((u) => ({
+        ...u,
+        selectedCompIds: [],
+        selectedWireIds: [],
+        selectedAnnotationIds: [],
+        simviewOpen: false,
+        simviewMinimized: false,
+        statusMessage: `Loaded example: ${fileName}. Press F8 to simulate.`,
+      }));
+      requestAnimationFrame(() => handleFitToPage(cloned));
+    },
+    [releaseCurrentRun, handleFitToPage],
+  );
+
+  const handleLoadExampleUrl = useCallback(
+    async (fileName: string, url: string, fallbackTemplate?: typeof BUCK_CLOSED_LOOP_PI_EXAMPLE) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        const parsed = parseCircuitFile(text);
         releaseCurrentRun();
-        const cloned = structuredClone(template);
-        setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: undefined }));
-        setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: undefined }));
-        setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, fileName, cloned));
+        setWorkspace((ws) => {
+          const { state, docId } = openCircuitInNewTab(ws, fileName, parsed);
+          setDocFilePaths((prev) => ({ ...prev, [docId]: undefined }));
+          setDocBaseDirs((prev) => ({ ...prev, [docId]: undefined }));
+          return state;
+        });
         setSim(createInitialSimState());
         setDiagDialog(null);
         setUi((u) => ({
@@ -989,18 +1003,16 @@ export const App: React.FC = () => {
           simviewMinimized: false,
           statusMessage: `Loaded example: ${fileName}. Press F8 to simulate.`,
         }));
-        requestAnimationFrame(() => handleFitToPage(cloned));
-      };
-      if (activeDoc.dirty) {
-        setPendingDirtyAction({
-          promptText: `Save changes to ${activeDoc.fileName} before loading ${fileName}?`,
-          run: doLoad,
-        });
-        return;
+        requestAnimationFrame(() => handleFitToPage(parsed));
+      } catch (err) {
+        if (fallbackTemplate) {
+          handleLoadExample(fileName, fallbackTemplate);
+        } else {
+          setStatus(`Failed to load example ${fileName}: ${String(err)}`);
+        }
       }
-      doLoad();
     },
-    [activeDoc.id, activeDoc.dirty, activeDoc.fileName, releaseCurrentRun, handleFitToPage],
+    [releaseCurrentRun, handleFitToPage, handleLoadExample, setStatus],
   );
 
   const handleOpenSimControl = useCallback(() => {
@@ -1082,9 +1094,12 @@ export const App: React.FC = () => {
           const parsed = parseCircuitFile(text);
           const baseName = extractBaseName(filePath);
           releaseCurrentRun();
-          setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: filePath }));
-          setDocBaseDirs((prev) => ({ ...prev, [activeDoc.id]: extractDirName(filePath) }));
-          setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, baseName, parsed));
+          setWorkspace((ws) => {
+            const { state, docId } = openCircuitInNewTab(ws, baseName, parsed);
+            setDocFilePaths((prev) => ({ ...prev, [docId]: filePath }));
+            setDocBaseDirs((prev) => ({ ...prev, [docId]: extractDirName(filePath) }));
+            return state;
+          });
           setSim(createInitialSimState());
           setDiagDialog(null);
           setUi((u) => ({
@@ -1094,35 +1109,31 @@ export const App: React.FC = () => {
             selectedAnnotationIds: [],
             simviewOpen: false,
             simviewMinimized: false,
-            statusMessage: `Opened ${baseName} (Drag & Drop)`,
+            statusMessage: `Opened ${baseName} in tab`,
           }));
           requestAnimationFrame(() => handleFitToPage(parsed));
         } catch (err) {
-          setStatus(`Failed to open dropped file: ${String(err)}`);
+          setStatus(`Failed to open file: ${String(err)}`);
         }
       };
-      if (activeDoc.dirty) {
-        setPendingDirtyAction({
-          promptText: `Save changes to ${activeDoc.fileName} before opening ${extractBaseName(filePath)}?`,
-          run: () => void doOpen(),
-        });
-        return;
-      }
       await doOpen();
     },
-    [activeDoc.id, activeDoc.dirty, activeDoc.fileName, engine, loadOpenedResult, releaseCurrentRun, handleFitToPage, setStatus],
+    [engine, loadOpenedResult, releaseCurrentRun, handleFitToPage, setStatus],
   );
 
-  // Tauri Desktop Drag-and-Drop listener (webview onDragDropEvent + custom event fallback — V1.2.0)
+  // Tauri Desktop Drag-and-Drop + Single-Instance "openesim:open-file-tab" listener (V1.3.0)
   useEffect(() => {
     const onCustomDrop = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ paths?: string[]; filePath?: string }>).detail;
-      const target = detail?.filePath ?? detail?.paths?.[0];
+      const detail = (ev as CustomEvent<{ paths?: string[]; filePath?: string } | string>).detail;
+      const target =
+        typeof detail === "string" ? detail : detail?.filePath ?? detail?.paths?.[0];
       if (target) void openDroppedDiskPath(target);
     };
     window.addEventListener("openesim:file-drop", onCustomDrop);
+    window.addEventListener("openesim:open-file-tab", onCustomDrop);
 
-    let unlisten: (() => void) | null = null;
+    let unlistenDrop: (() => void) | null = null;
+    let unlistenSingleInst: (() => void) | null = null;
     if (isDesktop) {
       import("@tauri-apps/api/webview")
         .then(({ getCurrentWebview }) =>
@@ -1140,14 +1151,29 @@ export const App: React.FC = () => {
           }),
         )
         .then((fn) => {
-          unlisten = fn;
+          unlistenDrop = fn;
+        })
+        .catch(() => {});
+
+      import("@tauri-apps/api/event")
+        .then(({ listen }) =>
+          listen<string>("openesim:open-file-tab", (ev) => {
+            if (typeof ev.payload === "string" && ev.payload.trim()) {
+              void openDroppedDiskPath(ev.payload);
+            }
+          }),
+        )
+        .then((fn) => {
+          unlistenSingleInst = fn;
         })
         .catch(() => {});
     }
 
     return () => {
       window.removeEventListener("openesim:file-drop", onCustomDrop);
-      if (unlisten) unlisten();
+      window.removeEventListener("openesim:open-file-tab", onCustomDrop);
+      if (unlistenDrop) unlistenDrop();
+      if (unlistenSingleInst) unlistenSingleInst();
     };
   }, [isDesktop, openDroppedDiskPath]);
 
@@ -1575,34 +1601,134 @@ export const App: React.FC = () => {
         { label: "Export Waveform CSV...", action: () => void handleExportCsv() },
         { sep: true },
         {
-          label: "Example: Buck Converter",
-          shortcut: "24V→12V",
-          action: () => handleLoadExample("buck_converter.esim.json", BUCK_CONVERTER_EXAMPLE),
-        },
-        {
-          label: "Example: Closed-Loop Buck (PI)",
-          shortcut: "TR-BDF2",
-          action: () => handleLoadExample("buck_closed_loop_pi.esim.json", BUCK_CLOSED_LOOP_PI_EXAMPLE),
-        },
-        {
-          label: "Example: SPWM Inverter",
-          shortcut: "H-Bridge",
-          action: () => handleLoadExample("spwm_inverter.esim.json", SPWM_INVERTER_EXAMPLE),
-        },
-        {
-          label: "Example: 3-Phase SPWM Inverter",
-          shortcut: "FFT/THD",
-          action: () => handleLoadExample("spwm_inverter_3ph.esim.json", SPWM_INVERTER_3PH_EXAMPLE),
-        },
-        {
-          label: "Example: MCU Buck PID (Arduino C++)",
-          shortcut: "C++ SIL",
-          action: () => handleLoadExample("buck_mcu_arduino.esim.json", BUCK_MCU_ARDUINO_EXAMPLE),
-        },
-        {
-          label: "Example: PMSM FOC Motor Drive",
-          shortcut: "dq0 Motor",
-          action: () => handleLoadExample("pmsm_foc_drive.esim.json", PMSM_FOC_EXAMPLE),
+          label: "Example",
+          children: [
+            {
+              label: "DC-DC (Converter)",
+              children: [
+                {
+                  label: "Buck Converter (24V → 12V)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Buck_24_12.esim.json",
+                      "/examples/dc_dc/Buck_24_12.esim.json",
+                      BUCK_CONVERTER_EXAMPLE,
+                    ),
+                },
+                {
+                  label: "Closed-Loop Buck (PI)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Buck_24_12_PI.esim.json",
+                      "/examples/dc_dc/Buck_24_12_PI.esim.json",
+                      BUCK_CLOSED_LOOP_PI_EXAMPLE,
+                    ),
+                },
+                {
+                  label: "MCU Buck PID (Arduino C++)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "buck_mcu_arduino.esim.json",
+                      "/examples/dc_dc/buck_mcu_arduino.esim.json",
+                      BUCK_MCU_ARDUINO_EXAMPLE,
+                    ),
+                },
+              ],
+            },
+            {
+              label: "AC-DC (Rectifier)",
+              children: [
+                {
+                  label: "1-Phase Half-Wave Rectifier",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Rectifier_1ph_HalfWave.esim.json",
+                      "/examples/ac_dc/Rectifier_1ph_HalfWave.esim.json",
+                    ),
+                },
+                {
+                  label: "1-Phase Full-Bridge Rectifier",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Rectifier_1ph_FullBridge.esim.json",
+                      "/examples/ac_dc/Rectifier_1ph_FullBridge.esim.json",
+                    ),
+                },
+                {
+                  label: "3-Phase Rectifier (With Neutral)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Rectifier_3ph_WithNeutral.esim.json",
+                      "/examples/ac_dc/Rectifier_3ph_WithNeutral.esim.json",
+                    ),
+                },
+                {
+                  label: "3-Phase Rectifier (No Neutral)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Rectifier_3ph_NoNeutral.esim.json",
+                      "/examples/ac_dc/Rectifier_3ph_NoNeutral.esim.json",
+                    ),
+                },
+              ],
+            },
+            {
+              label: "DC-AC (Inverter)",
+              children: [
+                {
+                  label: "1-Phase Inverter",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Inverter_1ph.esim.json",
+                      "/examples/dc_ac/Inverter_1ph.esim.json",
+                      SPWM_INVERTER_EXAMPLE,
+                    ),
+                },
+                {
+                  label: "3-Phase Inverter (R Load)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Inverter_3ph_R.esim.json",
+                      "/examples/dc_ac/Inverter_3ph_R.esim.json",
+                      SPWM_INVERTER_3PH_EXAMPLE,
+                    ),
+                },
+                {
+                  label: "3-Phase Inverter (LCL Filter)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Inverter_3ph_LCL_R.esim.json",
+                      "/examples/dc_ac/Inverter_3ph_LCL_R.esim.json",
+                    ),
+                },
+                {
+                  label: "3-Phase Inverter (dq PI Control)",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Inverter_3ph_dq_PI_R.esim.json",
+                      "/examples/dc_ac/Inverter_3ph_dq_PI_R.esim.json",
+                    ),
+                },
+                {
+                  label: "3-Phase FOC PMSM Drive",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Inverter_3ph_FOC_PMSM.esim.json",
+                      "/examples/dc_ac/Inverter_3ph_FOC_PMSM.esim.json",
+                      PMSM_FOC_EXAMPLE,
+                    ),
+                },
+                {
+                  label: "3-Phase V/f Induction Motor",
+                  action: () =>
+                    void handleLoadExampleUrl(
+                      "Inverter_3ph_Vf_InductionMotor.esim.json",
+                      "/examples/dc_ac/Inverter_3ph_Vf_InductionMotor.esim.json",
+                    ),
+                },
+              ],
+            },
+          ],
         },
       ],
     },
@@ -1713,7 +1839,7 @@ export const App: React.FC = () => {
         {
           label: "About OpenESIM",
           action: () =>
-            setStatus("OpenESIM v1.2.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
+            setStatus("OpenESIM v1.3.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
         },
       ],
     },
@@ -1736,7 +1862,7 @@ export const App: React.FC = () => {
                   ? "Initializing Simulation Engine..."
                   : "Loading Parts Library..."}
               </span>
-              <span className="startup-splash-brand">OpenESIM v1.2.0</span>
+              <span className="startup-splash-brand">OpenESIM v1.3.0</span>
             </div>
             <div className="startup-splash-track">
               <div

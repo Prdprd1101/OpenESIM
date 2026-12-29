@@ -45,15 +45,17 @@ const STRICT_POSITIVE_PARAMS: Record<string, ReadonlySet<string>> = {
 };
 
 const STRICT_NUMERIC_PARAMS: ReadonlySet<string> = new Set([
-  "V", "v", "Vpk", "v_pk", "v_amp", "v_rms", "i_rms", "i_dc", "Freq", "freq", "Ron", "Roff", "r_on", "r_off",
+  "V", "v", "Vpk", "vpk", "v_pk", "v_peak", "v_amp", "v_rms", "i_rms", "i_dc", "Freq", "freq", "Ron", "Roff", "r_on", "r_off",
   "Vf", "v_f", "v_z", "r_z", "Vth", "v_th", "v_high", "v_low", "Vce_sat", "v_ce_sat", "v_be_on", "beta",
   "duty", "Duty", "delay", "offset", "amp", "phase_deg", "phase", "Phase", "value", "kp", "ki", "kd", "k",
-  "min", "max", "fc", "t_dead", "carrier_min", "carrier_max", "invert", "dt", "T_total",
+  "min", "max", "fc", "t_dead", "dead_time", "carrier_min", "carrier_max", "invert", "dt", "T_total",
   "tempco", "r_th", "t_amb", "dcr", "i_0", "i_sat", "c_p", "core_loss_k", "esr", "esl", "r_leak", "v_0", "dc_bias_k",
   "t_on", "t_off", "r_snubber", "v_f_body", "c_iss", "c_oss", "c_rss", "r_on_tempco",
   "v_f_diode", "t_tail", "e_on_mj", "e_off_mj", "v_coil_on", "v_coil_off", "r_coil", "l_coil", "t_operate", "t_release",
   "i_hold", "i_latch", "r_in", "ctr", "v_a", "r_b", "r_c", "r_e", "c_be", "c_bc",
   "gain", "v_sat_pos", "v_sat_neg", "r_out", "v_out", "v_dropout", "i_limit",
+  "ra", "la", "ke", "kt", "j", "b", "t_load", "v_oc", "r_int", "capacity_ah", "soc_init",
+  "i_sc", "v_mp", "i_mp", "irradiance", "temp_c", "t_const", "b_viscous", "k_quad", "ratio", "efficiency", "ppr",
 ]);
 
 /**
@@ -308,9 +310,14 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
     if (k === "model_level") return false;
     if (isMultiStep && k === "steps") return false;
     if (l2KeySet.has(k)) return false;
-    if (component.type === "PWMGate" && (k === "invert" || k === "reverse")) return false;
+    if (component.type === "PWMGate" && k === "reverse") return false;
     return true;
   });
+  // Ensure PWMGate always exposes invert & dead_time in Properties even on older schematics ([V1.3-02])
+  if (component.type === "PWMGate") {
+    if (!baseKeys.includes("invert")) baseKeys.push("invert");
+    if (!baseKeys.includes("dead_time")) baseKeys.push("dead_time");
+  }
   const keys =
     level2Spec && modelLevel === "2"
       ? [...baseKeys, ...level2Spec.map((s) => s.key)]
@@ -563,6 +570,9 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
                 const isSawMode = component.type === "SawtoothVoltageSource" && k === "mode";
                 const isMinMaxMode = component.type === "MinMax" && k === "mode";
                 const isDeadTimeMode = component.type === "DeadTime" && k === "mode";
+                const isPwmInvert = component.type === "PWMGate" && k === "invert";
+                const isMechLoadMode = component.type === "MechanicalLoad" && k === "mode";
+                const isSensorQty = component.type === "SpeedTorqueSensor" && k === "quantity";
                 return (
                   <React.Fragment key={k}>
                     <div className="prop-row">
@@ -581,6 +591,34 @@ export const PropertiesDialog: React.FC<PropertiesDialogProps> = ({
                         >
                           <option value="tr_bdf2">TR-BDF2 (tr_bdf2)</option>
                           <option value="backward_euler">Backward Euler (backward_euler)</option>
+                        </select>
+                      ) : isPwmInvert ? (
+                        <select
+                          value={Number(params[k] ?? 0) !== 0 ? "1" : "0"}
+                          onChange={(e) => setParams({ ...params, [k]: e.target.value })}
+                        >
+                          <option value="0">Normal (0)</option>
+                          <option value="1">Inverted (1)</option>
+                        </select>
+                      ) : isMechLoadMode ? (
+                        <select
+                          value={String(params[k] ?? "constant").toLowerCase()}
+                          onChange={(e) => setParams({ ...params, [k]: e.target.value })}
+                        >
+                          <option value="constant">Constant</option>
+                          <option value="linear">Linear (Viscous)</option>
+                          <option value="quadratic">Fan / Pump (kω²)</option>
+                          <option value="external">External Torque</option>
+                        </select>
+                      ) : isSensorQty ? (
+                        <select
+                          value={String(params[k] ?? "rpm").toLowerCase()}
+                          onChange={(e) => setParams({ ...params, [k]: e.target.value })}
+                        >
+                          <option value="rpm">RPM</option>
+                          <option value="omega">Omega (rad/s)</option>
+                          <option value="theta">Angle (rad)</option>
+                          <option value="torque">Torque (N·m)</option>
                         </select>
                       ) : isBjtPolarity ? (
                         <select

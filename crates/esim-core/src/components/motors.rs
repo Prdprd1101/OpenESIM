@@ -89,11 +89,16 @@ pub struct PmsmMotor {
     i_d: f64,
     i_q: f64,
     omega_m: f64,
+    theta_m: f64,
     theta_e: f64,
     torque_e: f64,
     ia: f64,
     ib: f64,
     ic: f64,
+    shaft_net: Option<String>,
+    j_ext: f64,
+    b_ext: f64,
+    t_load_ext: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -132,12 +137,22 @@ impl PmsmMotor {
             i_d: 0.0,
             i_q: 0.0,
             omega_m: 0.0,
+            theta_m: 0.0,
             theta_e: 0.0,
             torque_e: 0.0,
             ia: 0.0,
             ib: 0.0,
             ic: 0.0,
+            shaft_net: None,
+            j_ext: 0.0,
+            b_ext: 0.0,
+            t_load_ext: 0.0,
         }
+    }
+
+    pub fn with_shaft(mut self, shaft: Option<String>) -> Self {
+        self.shaft_net = shaft;
+        self
     }
 
     fn effective_dt(dt: f64, stage: IntegrationStage) -> f64 {
@@ -199,8 +214,12 @@ impl Component for PmsmMotor {
         // Electromagnetic torque and implicit mechanical update
         self.torque_e =
             1.5 * self.p * (self.psi_f * self.i_q + (self.ld - self.lq) * self.i_d * self.i_q);
-        self.omega_m = (self.omega_m + (dt / self.j) * (self.torque_e - self.t_load))
-            / (1.0 + (dt / self.j) * self.b);
+        let j_eff = (self.j + self.j_ext).max(1e-8);
+        let b_eff = self.b + self.b_ext;
+        let t_load_eff = self.t_load + self.t_load_ext;
+        self.omega_m = (self.omega_m + (dt / j_eff) * (self.torque_e - t_load_eff))
+            / (1.0 + (dt / j_eff) * b_eff);
+        self.theta_m += self.omega_m * dt;
         self.theta_e = (self.theta_e + self.p * self.omega_m * dt).rem_euclid(TAU);
 
         let (ia, ib, ic) = inv_park_dq(self.i_d, self.i_q, self.theta_e);
@@ -249,6 +268,7 @@ impl Component for PmsmMotor {
             self.ia,
             self.ib,
             self.ic,
+            self.theta_m,
         ]
     }
 
@@ -263,6 +283,23 @@ impl Component for PmsmMotor {
             self.ib = state[6];
             self.ic = state[7];
         }
+        if state.len() >= 9 {
+            self.theta_m = state[8];
+        }
+    }
+
+    fn shaft_net(&self) -> Option<&str> {
+        self.shaft_net.as_deref()
+    }
+
+    fn set_external_mechanics(&mut self, j_ext: f64, b_ext: f64, t_load_ext: f64) {
+        self.j_ext = j_ext;
+        self.b_ext = b_ext;
+        self.t_load_ext = t_load_ext;
+    }
+
+    fn mechanical_state(&self) -> Option<(f64, f64, f64)> {
+        Some((self.omega_m, self.theta_m, self.torque_e))
     }
 }
 
@@ -287,11 +324,16 @@ pub struct InductionMotor {
     psi_ra: f64,
     psi_rb: f64,
     omega_m: f64,
+    theta_m: f64,
     theta_e: f64,
     torque_e: f64,
     ia: f64,
     ib: f64,
     ic: f64,
+    shaft_net: Option<String>,
+    j_ext: f64,
+    b_ext: f64,
+    t_load_ext: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -338,12 +380,22 @@ impl InductionMotor {
             psi_ra: 0.0,
             psi_rb: 0.0,
             omega_m: 0.0,
+            theta_m: 0.0,
             theta_e: 0.0,
             torque_e: 0.0,
             ia: 0.0,
             ib: 0.0,
             ic: 0.0,
+            shaft_net: None,
+            j_ext: 0.0,
+            b_ext: 0.0,
+            t_load_ext: 0.0,
         }
+    }
+
+    pub fn with_shaft(mut self, shaft: Option<String>) -> Self {
+        self.shaft_net = shaft;
+        self
     }
 
     fn effective_dt(dt: f64, stage: IntegrationStage) -> f64 {
@@ -464,8 +516,12 @@ impl Component for InductionMotor {
         }
 
         self.torque_e = 1.5 * self.p * kr * (self.psi_ra * self.i_sb - self.psi_rb * self.i_sa);
-        self.omega_m = (self.omega_m + (dt / self.j) * (self.torque_e - self.t_load))
-            / (1.0 + (dt / self.j) * self.b);
+        let j_eff = (self.j + self.j_ext).max(1e-8);
+        let b_eff = self.b + self.b_ext;
+        let t_load_eff = self.t_load + self.t_load_ext;
+        self.omega_m = (self.omega_m + (dt / j_eff) * (self.torque_e - t_load_eff))
+            / (1.0 + (dt / j_eff) * b_eff);
+        self.theta_m += self.omega_m * dt;
         self.theta_e = (self.theta_e + self.p * self.omega_m * dt).rem_euclid(TAU);
 
         let (ia, ib, ic) = inv_park_dq(self.i_sa, self.i_sb, 0.0);
@@ -514,6 +570,7 @@ impl Component for InductionMotor {
             self.ia,
             self.ib,
             self.ic,
+            self.theta_m,
         ]
     }
 
@@ -530,6 +587,23 @@ impl Component for InductionMotor {
             self.ib = state[8];
             self.ic = state[9];
         }
+        if state.len() >= 11 {
+            self.theta_m = state[10];
+        }
+    }
+
+    fn shaft_net(&self) -> Option<&str> {
+        self.shaft_net.as_deref()
+    }
+
+    fn set_external_mechanics(&mut self, j_ext: f64, b_ext: f64, t_load_ext: f64) {
+        self.j_ext = j_ext;
+        self.b_ext = b_ext;
+        self.t_load_ext = t_load_ext;
+    }
+
+    fn mechanical_state(&self) -> Option<(f64, f64, f64)> {
+        Some((self.omega_m, self.theta_m, self.torque_e))
     }
 }
 
@@ -569,8 +643,13 @@ pub struct BldcMotor {
     ib: f64,
     ic: f64,
     omega_m: f64,
+    theta_m: f64,
     theta_e: f64,
     torque_e: f64,
+    shaft_net: Option<String>,
+    j_ext: f64,
+    b_ext: f64,
+    t_load_ext: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -610,9 +689,19 @@ impl BldcMotor {
             ib: 0.0,
             ic: 0.0,
             omega_m: 0.0,
+            theta_m: 0.0,
             theta_e: 0.0,
             torque_e: 0.0,
+            shaft_net: None,
+            j_ext: 0.0,
+            b_ext: 0.0,
+            t_load_ext: 0.0,
         }
+    }
+
+    pub fn with_shaft(mut self, shaft: Option<String>) -> Self {
+        self.shaft_net = shaft;
+        self
     }
 
     fn effective_dt(dt: f64, stage: IntegrationStage) -> f64 {
@@ -672,8 +761,12 @@ impl Component for BldcMotor {
         self.ic = (self.ls * self.ic + dt * (vcn - (e_c - e_mean))) / denom;
 
         self.torque_e = self.kt * (fa * self.ia + fb * self.ib + fc * self.ic);
-        self.omega_m = (self.omega_m + (dt / self.j) * (self.torque_e - self.t_load))
-            / (1.0 + (dt / self.j) * self.b);
+        let j_eff = (self.j + self.j_ext).max(1e-8);
+        let b_eff = self.b + self.b_ext;
+        let t_load_eff = self.t_load + self.t_load_ext;
+        self.omega_m = (self.omega_m + (dt / j_eff) * (self.torque_e - t_load_eff))
+            / (1.0 + (dt / j_eff) * b_eff);
+        self.theta_m += self.omega_m * dt;
         self.theta_e = (self.theta_e + self.p * self.omega_m * dt).rem_euclid(TAU);
     }
 
@@ -713,6 +806,7 @@ impl Component for BldcMotor {
             self.omega_m,
             self.theta_e,
             self.torque_e,
+            self.theta_m,
         ]
     }
 
@@ -725,6 +819,23 @@ impl Component for BldcMotor {
             self.theta_e = state[4];
             self.torque_e = state[5];
         }
+        if state.len() >= 7 {
+            self.theta_m = state[6];
+        }
+    }
+
+    fn shaft_net(&self) -> Option<&str> {
+        self.shaft_net.as_deref()
+    }
+
+    fn set_external_mechanics(&mut self, j_ext: f64, b_ext: f64, t_load_ext: f64) {
+        self.j_ext = j_ext;
+        self.b_ext = b_ext;
+        self.t_load_ext = t_load_ext;
+    }
+
+    fn mechanical_state(&self) -> Option<(f64, f64, f64)> {
+        Some((self.omega_m, self.theta_m, self.torque_e))
     }
 }
 
@@ -879,5 +990,178 @@ impl Component for Transformer {
         if let Some(&v) = state.first() {
             self.i_mag = v;
         }
+    }
+}
+
+/// 5. Permanent-Magnet / Separately-Excited Brushed DC Motor (`DCMotor`, `V1.3.0`).
+/// - Electrical: `v_a = R_a * i_a + L_a * di_a/dt + K_e * omega_m`
+/// - Mechanical: `T_e = K_t * i_a`, `(J + J_ext) * d(omega_m)/dt = T_e - (T_load + T_load_ext) - (B + B_ext) * omega_m`
+/// - Pins: `[pos, neg]` or `[pos, neg, shaft]` (optional 3rd mechanical shaft pin).
+#[derive(Debug, Clone)]
+pub struct DcMotorParams {
+    pub ra: f64,
+    pub la: f64,
+    pub ke: f64,
+    pub kt: f64,
+    pub j: f64,
+    pub b: f64,
+    pub t_load: f64,
+}
+
+pub struct DcMotor {
+    id: String,
+    n_pos: Option<usize>,
+    n_neg: Option<usize>,
+    ra: f64,
+    la: f64,
+    ke: f64,
+    kt: f64,
+    j: f64,
+    b: f64,
+    t_load: f64,
+    i_a: f64,
+    omega_m: f64,
+    theta_m: f64,
+    torque_e: f64,
+    shaft_net: Option<String>,
+    j_ext: f64,
+    b_ext: f64,
+    t_load_ext: f64,
+}
+
+impl DcMotor {
+    pub fn new(
+        id: String,
+        n_pos: Option<usize>,
+        n_neg: Option<usize>,
+        params: DcMotorParams,
+    ) -> Self {
+        Self {
+            id,
+            n_pos,
+            n_neg,
+            ra: params.ra.max(1e-6),
+            la: params.la.max(1e-7),
+            ke: params.ke.max(0.0),
+            kt: params.kt.max(0.0),
+            j: params.j.max(1e-8),
+            b: params.b.max(0.0),
+            t_load: params.t_load,
+            i_a: 0.0,
+            omega_m: 0.0,
+            theta_m: 0.0,
+            torque_e: 0.0,
+            shaft_net: None,
+            j_ext: 0.0,
+            b_ext: 0.0,
+            t_load_ext: 0.0,
+        }
+    }
+
+    pub fn with_shaft(mut self, shaft: Option<String>) -> Self {
+        self.shaft_net = shaft;
+        self
+    }
+
+    #[inline]
+    fn effective_dt(dt: f64, stage: IntegrationStage) -> f64 {
+        match stage {
+            IntegrationStage::BackwardEuler => dt,
+            IntegrationStage::TrBdf2Stage1 => TR_BDF2_GAMMA * dt,
+            IntegrationStage::TrBdf2Stage2 => (1.0 - TR_BDF2_GAMMA) * dt,
+        }
+    }
+}
+
+impl Component for DcMotor {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn stamp(&self, mna: &mut MnaSystem, dt: f64, _time: f64) {
+        let dt_safe = dt.max(1e-12);
+        let l_over_dt = self.la / dt_safe;
+        let g_eq = 1.0 / (self.ra + l_over_dt);
+        let i_norton = g_eq * (l_over_dt * self.i_a - self.ke * self.omega_m);
+        mna.stamp_conductance(self.n_pos, self.n_neg, g_eq);
+        mna.stamp_current_source(self.n_pos, self.n_neg, i_norton);
+    }
+
+    fn stamp_stage(&self, mna: &mut MnaSystem, dt: f64, time: f64, stage: IntegrationStage) {
+        self.stamp(mna, Self::effective_dt(dt, stage), time);
+    }
+
+    fn stamp_ic(&self, mna: &mut MnaSystem, _dt: f64, _time: f64) {
+        mna.stamp_conductance(self.n_pos, self.n_neg, 1e-6);
+    }
+
+    fn update_state(&mut self, solution: &MnaSolution, dt: f64, _time: f64) {
+        if dt <= 0.0 {
+            return;
+        }
+        let v_a = solution.node_voltage(self.n_pos) - solution.node_voltage(self.n_neg);
+        let l_over_dt = self.la / dt;
+        self.i_a = (v_a - self.ke * self.omega_m + l_over_dt * self.i_a) / (self.ra + l_over_dt);
+        self.torque_e = self.kt * self.i_a;
+        let j_eff = (self.j + self.j_ext).max(1e-8);
+        let b_eff = self.b + self.b_ext;
+        let t_load_eff = self.t_load + self.t_load_ext;
+        self.omega_m = (self.omega_m + (dt / j_eff) * (self.torque_e - t_load_eff))
+            / (1.0 + (dt / j_eff) * b_eff);
+        self.theta_m += self.omega_m * dt;
+    }
+
+    fn update_stage_state(
+        &mut self,
+        solution: &MnaSolution,
+        dt: f64,
+        time: f64,
+        stage: IntegrationStage,
+    ) {
+        self.update_state(solution, Self::effective_dt(dt, stage), time);
+    }
+
+    fn current_probe(&self, _solution: &MnaSolution, _dt: f64) -> Option<(String, f32)> {
+        Some((format!("{}.i", self.id), self.i_a as f32))
+    }
+
+    fn extra_probes(&self, _solution: &MnaSolution, _dt: f64) -> Vec<(String, f32)> {
+        let rpm = (self.omega_m * RAD_S_TO_RPM) as f32;
+        vec![
+            (format!("{}.speed_rpm", self.id), rpm),
+            (format!("{}.rpm", self.id), rpm),
+            (format!("{}.omega", self.id), self.omega_m as f32),
+            (format!("{}.omega_m", self.id), self.omega_m as f32),
+            (format!("{}.torque_nm", self.id), self.torque_e as f32),
+            (format!("{}.torque_e", self.id), self.torque_e as f32),
+            (format!("{}.theta_m", self.id), self.theta_m as f32),
+        ]
+    }
+
+    fn snapshot_state(&self) -> Vec<f64> {
+        vec![self.i_a, self.omega_m, self.theta_m, self.torque_e]
+    }
+
+    fn restore_state(&mut self, state: &[f64]) {
+        if state.len() >= 4 {
+            self.i_a = state[0];
+            self.omega_m = state[1];
+            self.theta_m = state[2];
+            self.torque_e = state[3];
+        }
+    }
+
+    fn shaft_net(&self) -> Option<&str> {
+        self.shaft_net.as_deref()
+    }
+
+    fn set_external_mechanics(&mut self, j_ext: f64, b_ext: f64, t_load_ext: f64) {
+        self.j_ext = j_ext;
+        self.b_ext = b_ext;
+        self.t_load_ext = t_load_ext;
+    }
+
+    fn mechanical_state(&self) -> Option<(f64, f64, f64)> {
+        Some((self.omega_m, self.theta_m, self.torque_e))
     }
 }

@@ -7,13 +7,16 @@ use crate::components::active::{
     Bjt, BjtParams, OpAmp, Optocoupler, Relay, RelayParams, Thyristor, VoltageRegulator,
     ZenerDiode,
 };
+use crate::components::mechanical::MechanicalShaftNetwork;
 use crate::components::motors::{
-    BldcMotor, BldcParams, InductionMotor, InductionMotorParams, PmsmMotor, PmsmParams, Transformer,
+    BldcMotor, BldcParams, DcMotor, DcMotorParams, InductionMotor, InductionMotorParams, PmsmMotor,
+    PmsmParams, Transformer,
 };
 use crate::components::passive::{Capacitor, Inductor, IsolatedGround, Resistor};
 use crate::components::sources::{
-    AcSource, Ammeter, CurrentNoiseSource, DcCurrentSource, DcSource, MultiStepVoltageSource,
-    PulseVoltageSource, PwmGate, SawtoothVoltageSource, VoltageNoiseSource,
+    AcSource, Ammeter, Battery, CurrentNoiseSource, DcCurrentSource, DcSource,
+    MultiStepVoltageSource, PulseVoltageSource, PvPanel, PwmGate, SawtoothVoltageSource,
+    VoltageNoiseSource,
 };
 use crate::components::switches::{IdealDiode, IdealSwitch, SwitchLevel2Params};
 use crate::components::{Component, IntegrationStage, TR_BDF2_GAMMA};
@@ -197,7 +200,7 @@ pub fn run_simulation_with_options(
             "ACSource" => {
                 let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
                 let v_amp = elem
-                    .param_f64(&["v_amp", "V_amp", "amp", "Amp", "v_peak", "v", "V"])
+                    .param_f64(&["v_amp", "V_amp", "Vpk", "vpk", "amp", "Amp", "v_peak", "v", "V"])
                     .or_else(|| {
                         elem.param_f64(&["v_rms", "V_rms", "vrms"])
                             .map(|rms| rms * std::f64::consts::SQRT_2)
@@ -525,6 +528,11 @@ pub fn run_simulation_with_options(
             }
             "PMSM" => {
                 let [na, nb, nc] = three_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let shaft = elem
+                    .nodes
+                    .get(3)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
                 let params = PmsmParams {
                     rs: elem.param_f64(&["rs", "Rs", "r_s"]).unwrap_or(0.5),
                     ld: elem.param_f64(&["ld", "Ld", "l_d"]).unwrap_or(2e-3),
@@ -535,16 +543,17 @@ pub fn run_simulation_with_options(
                     b: elem.param_f64(&["b", "B"]).unwrap_or(1e-3),
                     t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
                 };
-                components.push(Box::new(PmsmMotor::new(
-                    elem.id.clone(),
-                    na,
-                    nb,
-                    nc,
-                    params,
-                )));
+                components.push(Box::new(
+                    PmsmMotor::new(elem.id.clone(), na, nb, nc, params).with_shaft(shaft),
+                ));
             }
             "InductionMotor" | "IM" => {
                 let [na, nb, nc] = three_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let shaft = elem
+                    .nodes
+                    .get(3)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
                 let params = InductionMotorParams {
                     rs: elem.param_f64(&["rs", "Rs", "r_s"]).unwrap_or(0.8),
                     rr: elem.param_f64(&["rr", "Rr", "r_r"]).unwrap_or(0.6),
@@ -556,16 +565,17 @@ pub fn run_simulation_with_options(
                     b: elem.param_f64(&["b", "B"]).unwrap_or(1e-3),
                     t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
                 };
-                components.push(Box::new(InductionMotor::new(
-                    elem.id.clone(),
-                    na,
-                    nb,
-                    nc,
-                    params,
-                )));
+                components.push(Box::new(
+                    InductionMotor::new(elem.id.clone(), na, nb, nc, params).with_shaft(shaft),
+                ));
             }
             "BLDC" => {
                 let [na, nb, nc] = three_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let shaft = elem
+                    .nodes
+                    .get(3)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
                 let ke = elem.param_f64(&["ke", "Ke", "k_e"]).unwrap_or(0.08);
                 let params = BldcParams {
                     rs: elem.param_f64(&["rs", "Rs", "r_s"]).unwrap_or(0.5),
@@ -577,13 +587,76 @@ pub fn run_simulation_with_options(
                     b: elem.param_f64(&["b", "B"]).unwrap_or(5e-4),
                     t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
                 };
-                components.push(Box::new(BldcMotor::new(
+                components.push(Box::new(
+                    BldcMotor::new(elem.id.clone(), na, nb, nc, params).with_shaft(shaft),
+                ));
+            }
+            "DCMotor" => {
+                let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let shaft = elem
+                    .nodes
+                    .get(2)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let ke = elem.param_f64(&["ke", "Ke", "k_e"]).unwrap_or(0.1);
+                let params = DcMotorParams {
+                    ra: elem.param_f64(&["ra", "Ra", "r_a"]).unwrap_or(0.5),
+                    la: elem.param_f64(&["la", "La", "l_a"]).unwrap_or(2e-3),
+                    ke,
+                    kt: elem.param_f64(&["kt", "Kt", "k_t"]).unwrap_or(ke),
+                    j: elem.param_f64(&["j", "J"]).unwrap_or(0.002),
+                    b: elem.param_f64(&["b", "B"]).unwrap_or(0.001),
+                    t_load: elem.param_f64(&["t_load", "T_load", "tl"]).unwrap_or(0.0),
+                };
+                components.push(Box::new(
+                    DcMotor::new(elem.id.clone(), np, nn, params).with_shaft(shaft),
+                ));
+            }
+            "Battery" => {
+                let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let n_soc = elem
+                    .nodes
+                    .get(2)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| node_map.get_or_insert_node(s));
+                let v_oc = elem.param_f64(&["v_oc", "V_oc", "v", "V"]).unwrap_or(48.0);
+                let r_int = elem.param_f64(&["r_int", "R_int", "r"]).unwrap_or(0.05);
+                let capacity_ah = elem.param_f64(&["capacity_ah", "ah", "Ah"]).unwrap_or(10.0);
+                let soc_init = elem.param_f64(&["soc_init", "soc", "SOC"]).unwrap_or(80.0);
+                components.push(Box::new(Battery::new(
                     elem.id.clone(),
-                    na,
-                    nb,
-                    nc,
-                    params,
+                    np,
+                    nn,
+                    n_soc,
+                    v_oc,
+                    r_int,
+                    capacity_ah,
+                    soc_init,
                 )));
+            }
+            "PVPanel" => {
+                let (np, nn) = two_nodes(&mut node_map, &elem.id, &elem.nodes)?;
+                let v_oc = elem.param_f64(&["v_oc", "V_oc"]).unwrap_or(37.2);
+                let i_sc = elem.param_f64(&["i_sc", "I_sc"]).unwrap_or(8.62);
+                let v_mp = elem.param_f64(&["v_mp", "V_mp"]).unwrap_or(30.4);
+                let i_mp = elem.param_f64(&["i_mp", "I_mp"]).unwrap_or(8.06);
+                let irradiance = elem.param_f64(&["irradiance", "G"]).unwrap_or(1000.0);
+                let temp_c = elem.param_f64(&["temp_c", "T", "temp"]).unwrap_or(25.0);
+                components.push(Box::new(PvPanel::new(
+                    elem.id.clone(),
+                    np,
+                    nn,
+                    v_oc,
+                    i_sc,
+                    v_mp,
+                    i_mp,
+                    irradiance,
+                    temp_c,
+                )));
+            }
+            "MechanicalLoad" | "Inertia" | "Gearbox" => {
+                // Handled by `MechanicalShaftNetwork` outside the electrical MNA matrix.
             }
             "Transformer" => {
                 let [np1, np2, ns1, ns2] = four_nodes(&mut node_map, &elem.id, &elem.nodes)?;
@@ -624,6 +697,7 @@ pub fn run_simulation_with_options(
     let mut mna = MnaSystem::new(node_map.num_nodes(), node_map.num_branches());
     let mut lu_cache = LuCache::new();
     let mut event_queue = EventQueue::new();
+    let mut mech_net = MechanicalShaftNetwork::from_electrical(&canonical.electrical);
 
     // Collect high-impedance Differential Voltage Probes from the original (unstripped) circuit
     let diff_probes: Vec<(String, Option<usize>, Option<usize>)> = circuit
@@ -732,6 +806,19 @@ pub fn run_simulation_with_options(
             }
         }
 
+        // Reflect external mechanical loads/inertias/gearboxes onto motors with connected shafts
+        if !mech_net.is_empty() {
+            for comp in &mut components {
+                if let (Some(shaft), Some((omega, _, _))) =
+                    (comp.shaft_net().map(str::to_string), comp.mechanical_state())
+                {
+                    let (j_ext, b_ext, t_load_ext) =
+                        mech_net.reflected_mechanics(&shaft, omega, &ctrl_bus);
+                    comp.set_external_mechanics(j_ext, b_ext, t_load_ext);
+                }
+            }
+        }
+
         // Advance electrical circuit:
         // - step_idx == 0: exact t=0 operating point using `stamp_ic` (preserves v_init / i_init)
         // - step_idx >= 1: TR-BDF2 / Backward Euler with discontinuity guard & PWL step-halving
@@ -753,6 +840,20 @@ pub fn run_simulation_with_options(
             )?
         };
         prev_switch_bits = new_switch_bits;
+
+        // Publish updated motor shaft states through Gearbox/Inertia network to control bus
+        let mut published_any_shaft = false;
+        for comp in &components {
+            if let (Some(shaft), Some((omega, theta, torque))) =
+                (comp.shaft_net(), comp.mechanical_state())
+            {
+                mech_net.publish_motor_shaft(shaft, omega, theta, torque);
+                published_any_shaft = true;
+            }
+        }
+        if published_any_shaft {
+            mech_net.write_to_signals(&mut ctrl_bus);
+        }
 
         // Record time, node voltages, component currents, extra probes, and control outputs
         time_vec.push(t);
@@ -3394,6 +3495,442 @@ void loop() {
             (multi_t_end - 0.005).abs() < 1e-4,
             "Expected latest SimControl SIM3 to stop at 5 ms, got {:.6} s",
             multi_t_end
+        );
+    }
+
+    #[test]
+    fn test_ac_source_vpk_alias_311v() {
+        // [V1.3-00]: ACSource with Vpk="311", Freq="50", Phase="0" must output 311V peak (Vrms ~ 220V)
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 100e-6,
+                t_stop: 0.04,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "VAC1".into(),
+                    comp_type: "ACSource".into(),
+                    nodes: vec!["vac".into(), "gnd".into()],
+                    gate: None,
+                    params: [
+                        ("Vpk".into(), ParamValue::from("311")),
+                        ("Freq".into(), ParamValue::from("50")),
+                        ("Phase".into(), ParamValue::from("0")),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vac".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(100.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vac)".into()],
+        };
+        let lint = lint_circuit_result(&circuit);
+        assert!(lint.valid && lint.diagnostics.is_empty(), "{:?}", lint.diagnostics);
+        let res = run_simulation(&circuit).unwrap();
+        let mv = compute_metrics_window(&res.time, &res.signals["vac"], Some(0.02), Some(0.04));
+        assert!((mv.max - 311.0).abs() < 1.5, "Expected Vpk ~311V, got {:.2}V", mv.max);
+        assert!((mv.rms - 219.91).abs() < 1.0, "Expected Vrms ~220V, got {:.2}V", mv.rms);
+    }
+
+    #[test]
+    fn test_dc_motor_steady_state_speed() {
+        // 24V DC into DCMotor (ra=0.5, la=2m, ke=0.1, kt=0.1, j=0.002, b=0.001, t_load=0.2)
+        // Steady state: T_e = kt*i_a = t_load + b*omega  =>  i_a = (t_load + b*omega)/kt
+        // V = ra*i_a + ke*omega => omega_ss = (V - ra*t_load/kt) / (ke + ra*b/kt)
+        // = (24 - 0.5*0.2/0.1) / (0.1 + 0.5*0.001/0.1) = 23.0 / 0.105 = 219.0476 rad/s
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 500e-6,
+                t_stop: 0.8,
+                solver: "tr_bdf2".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["v24".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "M1".into(),
+                    comp_type: "DCMotor".into(),
+                    nodes: vec!["v24".into(), "gnd".into()],
+                    gate: None,
+                    params: [
+                        ("ra".into(), ParamValue::from(0.5)),
+                        ("la".into(), ParamValue::from(2e-3)),
+                        ("ke".into(), ParamValue::from(0.1)),
+                        ("kt".into(), ParamValue::from(0.1)),
+                        ("j".into(), ParamValue::from(0.002)),
+                        ("b".into(), ParamValue::from(0.001)),
+                        ("t_load".into(), ParamValue::from(0.2)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["I(M1)".into()],
+        };
+        let lint = lint_circuit_result(&circuit);
+        assert!(lint.valid && lint.diagnostics.is_empty(), "{:?}", lint.diagnostics);
+        let res = run_simulation(&circuit).unwrap();
+        let omega_ss = *res.signals["M1.omega"].last().unwrap() as f64;
+        let expected_omega = 23.0 / 0.105; // 219.0476 rad/s
+        let err_pct = ((omega_ss - expected_omega).abs() / expected_omega) * 100.0;
+        assert!(
+            err_pct < 1.0,
+            "DCMotor steady-state omega={:.3} rad/s, expected {:.3} rad/s (err={:.2}%)",
+            omega_ss,
+            expected_omega,
+            err_pct
+        );
+    }
+
+    #[test]
+    fn test_battery_discharge_terminal_voltage_and_soc() {
+        // Battery: v_oc=48V, r_int=0.5 ohm, capacity_ah=0.01 Ah (36 C), soc_init=80%
+        // Load: R=4.5 ohm -> I = 48 / 5.0 = 9.6 A -> V_term = 48 - 9.6*0.5 = 43.2 V
+        // Over t = 0.36 s: dSOC = (9.6 * 0.36) / (3600 * 0.01) * 100 = 9.6% -> SOC ~ 70.4%
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 1e-3,
+                t_stop: 0.36,
+                solver: "backward_euler".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "BAT1".into(),
+                    comp_type: "Battery".into(),
+                    nodes: vec!["vbat".into(), "gnd".into(), "soc_node".into()],
+                    gate: None,
+                    params: [
+                        ("v_oc".into(), ParamValue::from(48.0)),
+                        ("r_int".into(), ParamValue::from(0.5)),
+                        ("capacity_ah".into(), ParamValue::from(0.01)),
+                        ("soc_init".into(), ParamValue::from(80.0)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "R1".into(),
+                    comp_type: "Resistor".into(),
+                    nodes: vec!["vbat".into(), "gnd".into()],
+                    gate: None,
+                    params: [("r".into(), ParamValue::from(4.5))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "VP_SOC".into(),
+                    comp_type: "VoltageProbe".into(),
+                    nodes: vec!["soc_node".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(vbat)".into(), "V(soc_node)".into()],
+        };
+        let lint = lint_circuit_result(&circuit);
+        assert!(lint.valid && lint.diagnostics.is_empty(), "{:?}", lint.diagnostics);
+        let res = run_simulation(&circuit).unwrap();
+        let v_init = res.signals["vbat"][0] as f64;
+        assert!(
+            (v_init - 43.2).abs() < 0.1,
+            "Battery initial terminal V expected 43.2V, got {:.3}V",
+            v_init
+        );
+        let soc_end = *res.signals["BAT1.soc"].last().unwrap() as f64;
+        let soc_node_end = *res.signals["soc_node"].last().unwrap() as f64;
+        assert!(
+            soc_end < 72.0 && soc_end > 69.0,
+            "Battery SOC expected ~70.4%, got {:.2}%",
+            soc_end
+        );
+        assert!(
+            (soc_node_end - soc_end).abs() < 0.2,
+            "soc_out pin should mirror BAT1.soc: pin={:.2}, probe={:.2}",
+            soc_node_end,
+            soc_end
+        );
+    }
+
+    #[test]
+    fn test_pv_panel_iv_curve_mppt_and_irradiance() {
+        let run_pv = |r_load: f64, irradiance: f64| -> (f64, f64) {
+            let circuit = CircuitFile {
+                schema_version: "1.0".into(),
+                simulation: SimulationConfig {
+                    dt_max: 25e-6,
+                    t_stop: 1e-3,
+                    solver: "backward_euler".into(),
+                },
+                electrical: vec![
+                    ElectricalComponent {
+                        id: "PV1".into(),
+                        comp_type: "PVPanel".into(),
+                        nodes: vec!["vpv".into(), "gnd".into()],
+                        gate: None,
+                        params: [
+                            ("v_oc".into(), ParamValue::from(37.2)),
+                            ("i_sc".into(), ParamValue::from(8.62)),
+                            ("v_mp".into(), ParamValue::from(30.4)),
+                            ("i_mp".into(), ParamValue::from(8.06)),
+                            ("irradiance".into(), ParamValue::from(irradiance)),
+                            ("temp_c".into(), ParamValue::from(25.0)),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    },
+                    ElectricalComponent {
+                        id: "Rload".into(),
+                        comp_type: "Resistor".into(),
+                        nodes: vec!["vpv".into(), "gnd".into()],
+                        gate: None,
+                        params: [("r".into(), ParamValue::from(r_load))].into_iter().collect(),
+                    },
+                    ElectricalComponent {
+                        id: "GND1".into(),
+                        comp_type: "Ground".into(),
+                        nodes: vec!["gnd".into()],
+                        gate: None,
+                        params: BTreeMap::new(),
+                    },
+                ],
+                controls: vec![],
+                mcu: vec![],
+                layout: Layout::default(),
+                probes: vec!["V(vpv)".into(), "I(PV1)".into()],
+            };
+            let res = run_simulation(&circuit).unwrap();
+            let v = *res.signals["vpv"].last().unwrap() as f64;
+            let i = *res.signals["PV1.i"].last().unwrap() as f64;
+            (v, i)
+        };
+
+        // Short-circuit: R = 1e-3 ohm -> I ~ 8.62 A
+        let (_v_sc, i_sc) = run_pv(1e-3, 1000.0);
+        assert!((i_sc - 8.62).abs() < 0.05, "PV I_sc expected ~8.62A, got {:.3}A", i_sc);
+
+        // Open-circuit: R = 1e6 ohm -> V ~ 37.2 V
+        let (v_oc, _i_oc) = run_pv(1e6, 1000.0);
+        assert!((v_oc - 37.2).abs() < 0.2, "PV V_oc expected ~37.2V, got {:.3}V", v_oc);
+
+        // Maximum power point: R_mp = 30.4 / 8.06 = 3.7717 ohm -> P ~ 245 W
+        let (v_mp, i_mp) = run_pv(30.4 / 8.06, 1000.0);
+        let p_mp = v_mp * i_mp;
+        assert!(
+            (p_mp - 30.4 * 8.06).abs() < 3.0,
+            "PV P_mp expected ~245W, got {:.2}W (V={:.2}V, I={:.2}A)",
+            p_mp,
+            v_mp,
+            i_mp
+        );
+
+        // Half irradiance (500 W/m^2) -> power scales down roughly by half
+        let (v_half, i_half) = run_pv(30.4 / 4.03, 500.0);
+        let p_half = v_half * i_half;
+        assert!(
+            p_half > 100.0 && p_half < 135.0,
+            "PV at 500 W/m^2 expected ~118W, got {:.2}W",
+            p_half
+        );
+    }
+
+    #[test]
+    fn test_mechanical_level2_gearbox_load_sensor_encoder() {
+        // DCMotor -> shaft_m -> Gearbox(ratio=5, eff=0.95) -> shaft_out -> Inertia + MechanicalLoad(quadratic)
+        // + SpeedTorqueSensor (rpm & torque on shaft_out) + Encoder (ppr=10, v_high=5V on shaft_out)
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 200e-6,
+                t_stop: 0.4,
+                solver: "backward_euler".into(),
+            },
+            electrical: vec![
+                ElectricalComponent {
+                    id: "V1".into(),
+                    comp_type: "DCSource".into(),
+                    nodes: vec!["v24".into(), "gnd".into()],
+                    gate: None,
+                    params: [("v".into(), ParamValue::from(24.0))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "M1".into(),
+                    comp_type: "DCMotor".into(),
+                    nodes: vec!["v24".into(), "gnd".into(), "shaft_m".into()],
+                    gate: None,
+                    params: [
+                        ("ra".into(), ParamValue::from(0.5)),
+                        ("la".into(), ParamValue::from(2e-3)),
+                        ("ke".into(), ParamValue::from(0.1)),
+                        ("kt".into(), ParamValue::from(0.1)),
+                        ("j".into(), ParamValue::from(0.001)),
+                        ("b".into(), ParamValue::from(0.0005)),
+                        ("t_load".into(), ParamValue::from(0.0)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "GB1".into(),
+                    comp_type: "Gearbox".into(),
+                    nodes: vec!["shaft_m".into(), "shaft_out".into()],
+                    gate: None,
+                    params: [
+                        ("ratio".into(), ParamValue::from(5.0)),
+                        ("efficiency".into(), ParamValue::from(0.95)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "J1".into(),
+                    comp_type: "Inertia".into(),
+                    nodes: vec!["shaft_out".into()],
+                    gate: None,
+                    params: [("j".into(), ParamValue::from(0.01))].into_iter().collect(),
+                },
+                ElectricalComponent {
+                    id: "LOAD1".into(),
+                    comp_type: "MechanicalLoad".into(),
+                    nodes: vec!["shaft_out".into()],
+                    gate: None,
+                    params: [
+                        ("mode".into(), ParamValue::from("quadratic")),
+                        ("k_quad".into(), ParamValue::from(2e-4)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+                ElectricalComponent {
+                    id: "GND1".into(),
+                    comp_type: "Ground".into(),
+                    nodes: vec!["gnd".into()],
+                    gate: None,
+                    params: BTreeMap::new(),
+                },
+            ],
+            controls: vec![
+                ControlBlockDef {
+                    id: "SENS_RPM".into(),
+                    block_type: "SpeedTorqueSensor".into(),
+                    inputs: vec!["shaft_out".into()],
+                    out: "out_rpm".into(),
+                    params: [("quantity".into(), ParamValue::from("rpm"))].into_iter().collect(),
+                },
+                ControlBlockDef {
+                    id: "SENS_TRQ".into(),
+                    block_type: "SpeedTorqueSensor".into(),
+                    inputs: vec!["shaft_out".into()],
+                    out: "out_trq".into(),
+                    params: [("quantity".into(), ParamValue::from("torque"))].into_iter().collect(),
+                },
+                ControlBlockDef {
+                    id: "ENC1".into(),
+                    block_type: "Encoder".into(),
+                    inputs: vec!["shaft_out".into()],
+                    out: "enc_a".into(),
+                    params: [
+                        ("ppr".into(), ParamValue::from(10.0)),
+                        ("v_high".into(), ParamValue::from(5.0)),
+                        ("out_b".into(), ParamValue::from("enc_b")),
+                        ("out_z".into(), ParamValue::from("enc_z")),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+            ],
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(out_rpm)".into(), "V(out_trq)".into(), "V(enc_a)".into()],
+        };
+
+        let lint = lint_circuit_result(&circuit);
+        assert!(lint.valid && lint.diagnostics.is_empty(), "{:?}", lint.diagnostics);
+        let res = run_simulation(&circuit).unwrap();
+
+        let motor_rpm = *res.signals["M1.speed_rpm"].last().unwrap() as f64;
+        let out_rpm = *res.signals["out_rpm"].last().unwrap() as f64;
+        let motor_trq = *res.signals["M1.torque_nm"].last().unwrap() as f64;
+        let out_trq = *res.signals["out_trq"].last().unwrap() as f64;
+
+        assert!(motor_rpm > 500.0, "Motor should spin up, got {:.1} RPM", motor_rpm);
+        assert!(
+            ((out_rpm - motor_rpm / 5.0).abs() / (motor_rpm / 5.0)) < 0.02,
+            "Gearbox ratio=5: expected out_rpm ~ {:.1}, got {:.1}",
+            motor_rpm / 5.0,
+            out_rpm
+        );
+        assert!(
+            ((out_trq - motor_trq * 5.0 * 0.95).abs() / (motor_trq * 5.0 * 0.95).max(1e-6)) < 0.05,
+            "Gearbox torque: expected {:.4} Nm, got {:.4} Nm",
+            motor_trq * 5.0 * 0.95,
+            out_trq
+        );
+
+        // Verify Encoder quadrature A/B pulses and Z index pulses
+        let enc_a = &res.signals["enc_a"];
+        let enc_b = &res.signals["enc_b"];
+        let enc_z = &res.signals["enc_z"];
+        let a_edges = enc_a.windows(2).filter(|w| w[0] < 2.5 && w[1] >= 2.5).count();
+        let b_edges = enc_b.windows(2).filter(|w| w[0] < 2.5 && w[1] >= 2.5).count();
+        let z_edges = enc_z.windows(2).filter(|w| w[0] < 2.5 && w[1] >= 2.5).count();
+        assert!(a_edges >= 10, "Expected >=10 Encoder A pulses, got {}", a_edges);
+        assert!(b_edges >= 10, "Expected >=10 Encoder B pulses, got {}", b_edges);
+        assert!(z_edges >= 1, "Expected >=1 Encoder Z index pulse, got {}", z_edges);
+        // Check 90-deg quadrature: when A rises, B should be LOW (0V) for positive rotation
+        let mut quad_ok = 0usize;
+        for i in 1..enc_a.len() {
+            if enc_a[i - 1] < 2.5 && enc_a[i] >= 2.5 && enc_b[i] < 2.5 {
+                quad_ok += 1;
+            }
+        }
+        assert!(
+            quad_ok * 2 >= a_edges,
+            "Encoder B should lag A by 90 deg (quad_ok={}/{})",
+            quad_ok,
+            a_edges
         );
     }
 }

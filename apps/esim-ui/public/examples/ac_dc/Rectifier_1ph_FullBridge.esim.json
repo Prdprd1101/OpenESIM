@@ -1,0 +1,430 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 1e-05,
+    "t_stop": 0.06,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    {
+      "id": "Vac1",
+      "type": "ACSource",
+      "nodes": [
+        "ac_p",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "0"
+      }
+    },
+    {
+      "id": "GND1",
+      "type": "Ground",
+      "nodes": [
+        "gnd"
+      ],
+      "params": {}
+    },
+    {
+      "id": "D1",
+      "type": "IdealDiode",
+      "nodes": [
+        "ac_p",
+        "dc_p"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D2",
+      "type": "IdealDiode",
+      "nodes": [
+        "dc_n",
+        "ac_p"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D3",
+      "type": "IdealDiode",
+      "nodes": [
+        "gnd",
+        "dc_p"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D4",
+      "type": "IdealDiode",
+      "nodes": [
+        "dc_n",
+        "gnd"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "C1",
+      "type": "Capacitor",
+      "nodes": [
+        "dc_p",
+        "dc_n"
+      ],
+      "params": {
+        "C": "470u"
+      }
+    },
+    {
+      "id": "R1",
+      "type": "Resistor",
+      "nodes": [
+        "dc_p",
+        "dc_n"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "VP_IN",
+      "type": "VoltageProbe",
+      "nodes": [
+        "ac_p"
+      ],
+      "params": {
+        "Name": "V(in)"
+      }
+    },
+    {
+      "id": "VD_OUT",
+      "type": "DiffVoltageProbe",
+      "nodes": [
+        "dc_p",
+        "dc_n"
+      ],
+      "params": {
+        "Name": "V(out)"
+      }
+    },
+    {
+      "id": "SIM1",
+      "type": "SimControl",
+      "nodes": [],
+      "params": {
+        "dt": "10u",
+        "T_total": "60m",
+        "Solver": "tr_bdf2"
+      }
+    }
+  ],
+  "controls": [],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "Vac1": {
+        "x": 140,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "v_amp",
+          "Freq"
+        ]
+      },
+      "GND1": {
+        "x": 140,
+        "y": 360,
+        "rot": 0,
+        "display": []
+      },
+      "D1": {
+        "x": 300,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D2": {
+        "x": 300,
+        "y": 340,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D3": {
+        "x": 440,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D4": {
+        "x": 440,
+        "y": 340,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "C1": {
+        "x": 580,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "C"
+        ]
+      },
+      "R1": {
+        "x": 680,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "R"
+        ]
+      },
+      "VP_IN": {
+        "x": 200,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "VD_OUT": {
+        "x": 760,
+        "y": 260,
+        "rot": 90,
+        "display": [
+          "Name"
+        ]
+      },
+      "SIM1": {
+        "x": 0,
+        "y": 60,
+        "rot": 0,
+        "display": [
+          "dt",
+          "T_total",
+          "Solver"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "id": "w_acp",
+        "node": "ac_p",
+        "points": [
+          [
+            140,
+            220
+          ],
+          [
+            300,
+            220
+          ]
+        ]
+      },
+      {
+        "id": "w_acp_v",
+        "node": "ac_p",
+        "points": [
+          [
+            300,
+            220
+          ],
+          [
+            300,
+            300
+          ]
+        ]
+      },
+      {
+        "id": "w_vpin",
+        "node": "ac_p",
+        "points": [
+          [
+            200,
+            200
+          ],
+          [
+            200,
+            220
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_d",
+        "node": "gnd",
+        "points": [
+          [
+            140,
+            300
+          ],
+          [
+            140,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_b",
+        "node": "gnd",
+        "points": [
+          [
+            140,
+            300
+          ],
+          [
+            260,
+            300
+          ],
+          [
+            260,
+            260
+          ],
+          [
+            440,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_leg2",
+        "node": "gnd",
+        "points": [
+          [
+            440,
+            220
+          ],
+          [
+            440,
+            300
+          ]
+        ]
+      },
+      {
+        "id": "w_dcp",
+        "node": "dc_p",
+        "points": [
+          [
+            300,
+            140
+          ],
+          [
+            760,
+            140
+          ],
+          [
+            760,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w_dcp_c",
+        "node": "dc_p",
+        "points": [
+          [
+            580,
+            220
+          ],
+          [
+            580,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_dcp_r",
+        "node": "dc_p",
+        "points": [
+          [
+            680,
+            220
+          ],
+          [
+            680,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_dcn",
+        "node": "dc_n",
+        "points": [
+          [
+            300,
+            380
+          ],
+          [
+            760,
+            380
+          ],
+          [
+            760,
+            280
+          ]
+        ]
+      },
+      {
+        "id": "w_dcn_c",
+        "node": "dc_n",
+        "points": [
+          [
+            580,
+            300
+          ],
+          [
+            580,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_dcn_r",
+        "node": "dc_n",
+        "points": [
+          [
+            680,
+            300
+          ],
+          [
+            680,
+            380
+          ]
+        ]
+      }
+    ],
+    "labels": [],
+    "annotations": [
+      {
+        "id": "ann_title",
+        "kind": "text",
+        "x": -80,
+        "y": 20,
+        "text": "Rectifier 1-Ph Full-Bridge (311Vpk 50Hz, R=10, C=470uF)",
+        "color": "#000000",
+        "fontSize": 13
+      }
+    ]
+  },
+  "probes": [
+    "V(in)",
+    "V(out)"
+  ]
+}

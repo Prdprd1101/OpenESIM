@@ -1,0 +1,759 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 1e-05,
+    "t_stop": 0.06,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    {
+      "id": "Va",
+      "type": "ACSource",
+      "nodes": [
+        "va",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "0"
+      }
+    },
+    {
+      "id": "Vb",
+      "type": "ACSource",
+      "nodes": [
+        "vb",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "-120"
+      }
+    },
+    {
+      "id": "Vc",
+      "type": "ACSource",
+      "nodes": [
+        "vc",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "-240"
+      }
+    },
+    {
+      "id": "GND1",
+      "type": "Ground",
+      "nodes": [
+        "gnd"
+      ],
+      "params": {}
+    },
+    {
+      "id": "D1",
+      "type": "IdealDiode",
+      "nodes": [
+        "va",
+        "dc_p"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D4",
+      "type": "IdealDiode",
+      "nodes": [
+        "dc_n",
+        "va"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D3",
+      "type": "IdealDiode",
+      "nodes": [
+        "vb",
+        "dc_p"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D6",
+      "type": "IdealDiode",
+      "nodes": [
+        "dc_n",
+        "vb"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D5",
+      "type": "IdealDiode",
+      "nodes": [
+        "vc",
+        "dc_p"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D2",
+      "type": "IdealDiode",
+      "nodes": [
+        "dc_n",
+        "vc"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "C1",
+      "type": "Capacitor",
+      "nodes": [
+        "dc_p",
+        "dc_n"
+      ],
+      "params": {
+        "C": "470u"
+      }
+    },
+    {
+      "id": "R1",
+      "type": "Resistor",
+      "nodes": [
+        "dc_p",
+        "dc_n"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "VP_VA",
+      "type": "VoltageProbe",
+      "nodes": [
+        "va"
+      ],
+      "params": {
+        "Name": "V(va)"
+      }
+    },
+    {
+      "id": "VD_OUT",
+      "type": "DiffVoltageProbe",
+      "nodes": [
+        "dc_p",
+        "dc_n"
+      ],
+      "params": {
+        "Name": "V(out)"
+      }
+    },
+    {
+      "id": "NET_VA_S",
+      "type": "NetLabel",
+      "nodes": [
+        "va"
+      ],
+      "params": {
+        "Net": "va"
+      }
+    },
+    {
+      "id": "NET_VB_S",
+      "type": "NetLabel",
+      "nodes": [
+        "vb"
+      ],
+      "params": {
+        "Net": "vb"
+      }
+    },
+    {
+      "id": "NET_VC_S",
+      "type": "NetLabel",
+      "nodes": [
+        "vc"
+      ],
+      "params": {
+        "Net": "vc"
+      }
+    },
+    {
+      "id": "NET_VA_B",
+      "type": "NetLabel",
+      "nodes": [
+        "va"
+      ],
+      "params": {
+        "Net": "va"
+      }
+    },
+    {
+      "id": "NET_VB_B",
+      "type": "NetLabel",
+      "nodes": [
+        "vb"
+      ],
+      "params": {
+        "Net": "vb"
+      }
+    },
+    {
+      "id": "NET_VC_B",
+      "type": "NetLabel",
+      "nodes": [
+        "vc"
+      ],
+      "params": {
+        "Net": "vc"
+      }
+    },
+    {
+      "id": "SIM1",
+      "type": "SimControl",
+      "nodes": [],
+      "params": {
+        "dt": "10u",
+        "T_total": "60m",
+        "Solver": "tr_bdf2"
+      }
+    }
+  ],
+  "controls": [],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "Va": {
+        "x": 160,
+        "y": 180,
+        "rot": 90,
+        "display": [
+          "v_amp",
+          "Phase"
+        ]
+      },
+      "Vb": {
+        "x": 160,
+        "y": 280,
+        "rot": 90,
+        "display": [
+          "v_amp",
+          "Phase"
+        ]
+      },
+      "Vc": {
+        "x": 160,
+        "y": 380,
+        "rot": 90,
+        "display": [
+          "v_amp",
+          "Phase"
+        ]
+      },
+      "GND1": {
+        "x": 100,
+        "y": 460,
+        "rot": 0,
+        "display": []
+      },
+      "NET_VA_S": {
+        "x": 240,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_VB_S": {
+        "x": 240,
+        "y": 280,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_VC_S": {
+        "x": 240,
+        "y": 380,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "D1": {
+        "x": 360,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D4": {
+        "x": 360,
+        "y": 380,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D3": {
+        "x": 480,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D6": {
+        "x": 480,
+        "y": 380,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D5": {
+        "x": 600,
+        "y": 180,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D2": {
+        "x": 600,
+        "y": 380,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "NET_VA_B": {
+        "x": 340,
+        "y": 280,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_VB_B": {
+        "x": 460,
+        "y": 280,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_VC_B": {
+        "x": 580,
+        "y": 280,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "C1": {
+        "x": 720,
+        "y": 280,
+        "rot": 0,
+        "display": [
+          "C"
+        ]
+      },
+      "R1": {
+        "x": 820,
+        "y": 280,
+        "rot": 0,
+        "display": [
+          "R"
+        ]
+      },
+      "VP_VA": {
+        "x": 220,
+        "y": 140,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "VD_OUT": {
+        "x": 900,
+        "y": 280,
+        "rot": 90,
+        "display": [
+          "Name"
+        ]
+      },
+      "SIM1": {
+        "x": 0,
+        "y": 60,
+        "rot": 0,
+        "display": [
+          "dt",
+          "T_total",
+          "Solver"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "id": "w_n_bus",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            180
+          ],
+          [
+            100,
+            180
+          ],
+          [
+            100,
+            440
+          ]
+        ]
+      },
+      {
+        "id": "w_nb",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            280
+          ],
+          [
+            100,
+            280
+          ]
+        ]
+      },
+      {
+        "id": "w_nc",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            380
+          ],
+          [
+            100,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_vas",
+        "node": "va",
+        "points": [
+          [
+            200,
+            180
+          ],
+          [
+            240,
+            180
+          ]
+        ]
+      },
+      {
+        "id": "w_vpva",
+        "node": "va",
+        "points": [
+          [
+            220,
+            160
+          ],
+          [
+            220,
+            180
+          ]
+        ]
+      },
+      {
+        "id": "w_vbs",
+        "node": "vb",
+        "points": [
+          [
+            200,
+            280
+          ],
+          [
+            240,
+            280
+          ]
+        ]
+      },
+      {
+        "id": "w_vcs",
+        "node": "vc",
+        "points": [
+          [
+            200,
+            380
+          ],
+          [
+            240,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_lega",
+        "node": "va",
+        "points": [
+          [
+            360,
+            220
+          ],
+          [
+            360,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w_lega_t",
+        "node": "va",
+        "points": [
+          [
+            340,
+            280
+          ],
+          [
+            360,
+            280
+          ]
+        ]
+      },
+      {
+        "id": "w_legb",
+        "node": "vb",
+        "points": [
+          [
+            480,
+            220
+          ],
+          [
+            480,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w_legb_t",
+        "node": "vb",
+        "points": [
+          [
+            460,
+            280
+          ],
+          [
+            480,
+            280
+          ]
+        ]
+      },
+      {
+        "id": "w_legc",
+        "node": "vc",
+        "points": [
+          [
+            600,
+            220
+          ],
+          [
+            600,
+            340
+          ]
+        ]
+      },
+      {
+        "id": "w_legc_t",
+        "node": "vc",
+        "points": [
+          [
+            580,
+            280
+          ],
+          [
+            600,
+            280
+          ]
+        ]
+      },
+      {
+        "id": "w_dcp",
+        "node": "dc_p",
+        "points": [
+          [
+            360,
+            140
+          ],
+          [
+            900,
+            140
+          ],
+          [
+            900,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_dcp_c",
+        "node": "dc_p",
+        "points": [
+          [
+            720,
+            240
+          ],
+          [
+            720,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_dcp_r",
+        "node": "dc_p",
+        "points": [
+          [
+            820,
+            240
+          ],
+          [
+            820,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_dcn",
+        "node": "dc_n",
+        "points": [
+          [
+            360,
+            420
+          ],
+          [
+            900,
+            420
+          ],
+          [
+            900,
+            300
+          ]
+        ]
+      },
+      {
+        "id": "w_dcn_c",
+        "node": "dc_n",
+        "points": [
+          [
+            720,
+            320
+          ],
+          [
+            720,
+            420
+          ]
+        ]
+      },
+      {
+        "id": "w_dcn_r",
+        "node": "dc_n",
+        "points": [
+          [
+            820,
+            320
+          ],
+          [
+            820,
+            420
+          ]
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "lb_NET_VA_S",
+        "node": "va",
+        "x": 240,
+        "y": 180,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_VB_S",
+        "node": "vb",
+        "x": 240,
+        "y": 280,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_VC_S",
+        "node": "vc",
+        "x": 240,
+        "y": 380,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_VA_B",
+        "node": "va",
+        "x": 340,
+        "y": 280,
+        "rot": 180
+      },
+      {
+        "id": "lb_NET_VB_B",
+        "node": "vb",
+        "x": 460,
+        "y": 280,
+        "rot": 180
+      },
+      {
+        "id": "lb_NET_VC_B",
+        "node": "vc",
+        "x": 580,
+        "y": 280,
+        "rot": 180
+      }
+    ],
+    "annotations": [
+      {
+        "id": "ann_title",
+        "kind": "text",
+        "x": -80,
+        "y": 20,
+        "text": "Rectifier 3-Ph No Neutral (6-Pulse Bridge, 311Vpk 50Hz, R=10, C=470uF)",
+        "color": "#000000",
+        "fontSize": 13
+      }
+    ]
+  },
+  "probes": [
+    "V(va)",
+    "V(out)"
+  ]
+}

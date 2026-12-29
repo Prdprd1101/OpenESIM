@@ -1,0 +1,820 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 2e-06,
+    "t_stop": 0.08,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    {
+      "id": "V1",
+      "type": "DCSource",
+      "nodes": [
+        "net_1",
+        "gnd"
+      ],
+      "params": {
+        "V": "24"
+      }
+    },
+    {
+      "id": "GND1",
+      "type": "Ground",
+      "nodes": [
+        "gnd"
+      ],
+      "params": {}
+    },
+    {
+      "id": "S1",
+      "type": "IdealSwitch",
+      "nodes": [
+        "net_1",
+        "net_2",
+        "pwm1_out"
+      ],
+      "gate": "pwm1_out",
+      "params": {
+        "Ron": "1m",
+        "Roff": "1M"
+      }
+    },
+    {
+      "id": "PWM1",
+      "type": "PWMGate",
+      "nodes": [
+        "duty_cmd",
+        "pwm1_out"
+      ],
+      "params": {
+        "freq": "20k",
+        "carrier_min": "0",
+        "carrier_max": "1"
+      }
+    },
+    {
+      "id": "IP_D",
+      "type": "CurrentProbe",
+      "nodes": [
+        "gnd",
+        "net_3"
+      ],
+      "params": {
+        "Name": "I(d)"
+      }
+    },
+    {
+      "id": "D1",
+      "type": "IdealDiode",
+      "nodes": [
+        "net_3",
+        "net_2"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "L1",
+      "type": "Inductor",
+      "nodes": [
+        "net_2",
+        "net_4"
+      ],
+      "params": {
+        "model_level": "1",
+        "L": "1m"
+      }
+    },
+    {
+      "id": "IP_L",
+      "type": "CurrentProbe",
+      "nodes": [
+        "net_4",
+        "out"
+      ],
+      "params": {
+        "Name": "I(L)"
+      }
+    },
+    {
+      "id": "IP_C",
+      "type": "CurrentProbe",
+      "nodes": [
+        "out",
+        "net_5"
+      ],
+      "params": {
+        "Name": "I(c)"
+      }
+    },
+    {
+      "id": "C1",
+      "type": "Capacitor",
+      "nodes": [
+        "net_5",
+        "gnd"
+      ],
+      "params": {
+        "C": "470u"
+      }
+    },
+    {
+      "id": "R1",
+      "type": "Resistor",
+      "nodes": [
+        "out",
+        "gnd"
+      ],
+      "params": {
+        "model_level": "1",
+        "R": "10"
+      }
+    },
+    {
+      "id": "VP_OUT",
+      "type": "VoltageProbe",
+      "nodes": [
+        "out"
+      ],
+      "params": {
+        "Name": "V(out)"
+      }
+    },
+    {
+      "id": "SIM1",
+      "type": "SimControl",
+      "nodes": [],
+      "params": {
+        "dt": "2u",
+        "T_total": "80m",
+        "Solver": "tr_bdf2"
+      }
+    },
+    {
+      "id": "C_REF",
+      "type": "Constant",
+      "nodes": [
+        "c_ref_out"
+      ],
+      "params": {
+        "value": "12"
+      }
+    },
+    {
+      "id": "SUB1",
+      "type": "Subtract",
+      "nodes": [
+        "c_ref_out",
+        "out",
+        "sub1_out"
+      ],
+      "params": {}
+    },
+    {
+      "id": "PI1",
+      "type": "PI",
+      "nodes": [
+        "sub1_out",
+        "duty_cmd"
+      ],
+      "params": {
+        "kp": "0.03",
+        "ki": "15",
+        "min": "0.01",
+        "max": "0.99"
+      }
+    },
+    {
+      "id": "NET_FB_OUT",
+      "type": "NetLabel",
+      "nodes": [
+        "out"
+      ],
+      "params": {
+        "Net": "out"
+      }
+    },
+    {
+      "id": "NET_DUTY_TX",
+      "type": "NetLabel",
+      "nodes": [
+        "duty_cmd"
+      ],
+      "params": {
+        "Net": "duty_cmd"
+      }
+    },
+    {
+      "id": "NET_DUTY_RX",
+      "type": "NetLabel",
+      "nodes": [
+        "duty_cmd"
+      ],
+      "params": {
+        "Net": "duty_cmd"
+      }
+    },
+    {
+      "id": "NET_OUT_SRC",
+      "type": "NetLabel",
+      "nodes": [
+        "out"
+      ],
+      "params": {
+        "Net": "out"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "PWM1",
+      "type": "PWM",
+      "in": [
+        "duty_cmd"
+      ],
+      "out": "pwm1_out",
+      "params": {
+        "freq": "20k",
+        "carrier_min": "0",
+        "carrier_max": "1"
+      }
+    },
+    {
+      "id": "C_REF",
+      "type": "Constant",
+      "in": [],
+      "out": "c_ref_out",
+      "params": {
+        "value": "12"
+      }
+    },
+    {
+      "id": "SUB1",
+      "type": "Subtract",
+      "in": [
+        "c_ref_out",
+        "out"
+      ],
+      "out": "sub1_out",
+      "params": {}
+    },
+    {
+      "id": "PI1",
+      "type": "PI",
+      "in": [
+        "sub1_out"
+      ],
+      "out": "duty_cmd",
+      "params": {
+        "kp": 0.03,
+        "ki": 15.0,
+        "min": "0.01",
+        "max": "0.99"
+      }
+    }
+  ],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "V1": {
+        "x": 120,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "V"
+        ],
+        "label_offset": [
+          2,
+          0
+        ]
+      },
+      "GND1": {
+        "x": 120,
+        "y": 420,
+        "rot": 0,
+        "display": []
+      },
+      "S1": {
+        "x": 280,
+        "y": 140,
+        "rot": 0,
+        "display": [
+          "Ron"
+        ]
+      },
+      "PWM1": {
+        "x": 240,
+        "y": 200,
+        "rot": 0,
+        "display": [
+          "freq"
+        ]
+      },
+      "IP_D": {
+        "x": 400,
+        "y": 320,
+        "rot": 270,
+        "display": [
+          "Name"
+        ]
+      },
+      "D1": {
+        "x": 400,
+        "y": 240,
+        "rot": 0,
+        "display": [
+          "Vf"
+        ]
+      },
+      "L1": {
+        "x": 520,
+        "y": 140,
+        "rot": 0,
+        "display": [
+          "L"
+        ]
+      },
+      "IP_L": {
+        "x": 620,
+        "y": 140,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "IP_C": {
+        "x": 720,
+        "y": 180,
+        "rot": 90,
+        "display": [
+          "Name"
+        ]
+      },
+      "C1": {
+        "x": 720,
+        "y": 280,
+        "rot": 0,
+        "display": [
+          "C"
+        ]
+      },
+      "R1": {
+        "x": 860,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "R"
+        ]
+      },
+      "VP_OUT": {
+        "x": 860,
+        "y": 100,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "SIM1": {
+        "x": 0,
+        "y": 60,
+        "rot": 0,
+        "display": [
+          "dt",
+          "T_total",
+          "Solver"
+        ]
+      },
+      "C_REF": {
+        "x": 240,
+        "y": 440,
+        "rot": 0,
+        "display": [
+          "value"
+        ]
+      },
+      "PI1": {
+        "x": 480,
+        "y": 460,
+        "rot": 0,
+        "display": [
+          "kp",
+          "ki"
+        ],
+        "label_offset": [
+          -2,
+          -9
+        ]
+      },
+      "NET_FB_OUT": {
+        "x": 260,
+        "y": 480,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_DUTY_TX": {
+        "x": 540,
+        "y": 460,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_DUTY_RX": {
+        "x": 200,
+        "y": 200,
+        "rot": 180,
+        "display": [
+          "Net"
+        ]
+      },
+      "NET_OUT_SRC": {
+        "x": 900,
+        "y": 140,
+        "rot": 0,
+        "display": [
+          "Net"
+        ]
+      },
+      "SUB1": {
+        "x": 360,
+        "y": 460,
+        "rot": 0,
+        "display": [],
+        "label_offset": [
+          -36,
+          -40
+        ]
+      }
+    },
+    "wires": [
+      {
+        "id": "w_vin",
+        "node": "net_1",
+        "points": [
+          [
+            120,
+            220
+          ],
+          [
+            120,
+            140
+          ],
+          [
+            240,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_gate",
+        "node": "pwm1_out",
+        "points": [
+          [
+            260,
+            200
+          ],
+          [
+            280,
+            200
+          ],
+          [
+            280,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_sw_top",
+        "node": "net_2",
+        "points": [
+          [
+            320,
+            140
+          ],
+          [
+            480,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_sw_d",
+        "node": "net_2",
+        "points": [
+          [
+            400,
+            200
+          ],
+          [
+            400,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_d_ip",
+        "node": "net_3",
+        "points": [
+          [
+            400,
+            280
+          ],
+          [
+            400,
+            300
+          ]
+        ]
+      },
+      {
+        "id": "w_l_ip",
+        "node": "net_4",
+        "points": [
+          [
+            560,
+            140
+          ],
+          [
+            600,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_out_top",
+        "node": "out",
+        "points": [
+          [
+            640,
+            140
+          ],
+          [
+            860,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_out_ipc",
+        "node": "out",
+        "points": [
+          [
+            720,
+            140
+          ],
+          [
+            720,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_out_r",
+        "node": "out",
+        "points": [
+          [
+            860,
+            140
+          ],
+          [
+            860,
+            220
+          ]
+        ]
+      },
+      {
+        "id": "w_out_vp",
+        "node": "out",
+        "points": [
+          [
+            860,
+            120
+          ],
+          [
+            860,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_c_ip",
+        "node": "net_5",
+        "points": [
+          [
+            720,
+            200
+          ],
+          [
+            720,
+            240
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_src",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            300
+          ],
+          [
+            120,
+            400
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_bus",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            380
+          ],
+          [
+            860,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_d",
+        "node": "gnd",
+        "points": [
+          [
+            400,
+            340
+          ],
+          [
+            400,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_c",
+        "node": "gnd",
+        "points": [
+          [
+            720,
+            320
+          ],
+          [
+            720,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_r",
+        "node": "gnd",
+        "points": [
+          [
+            860,
+            300
+          ],
+          [
+            860,
+            380
+          ]
+        ]
+      },
+      {
+        "id": "w_duty_tx",
+        "node": "duty_cmd",
+        "points": [
+          [
+            500,
+            460
+          ],
+          [
+            540,
+            460
+          ]
+        ]
+      },
+      {
+        "id": "w_duty_rx",
+        "node": "duty_cmd",
+        "points": [
+          [
+            220,
+            200
+          ],
+          [
+            200,
+            200
+          ]
+        ]
+      },
+      {
+        "id": "w_out_tag",
+        "node": "out",
+        "points": [
+          [
+            860,
+            140
+          ],
+          [
+            900,
+            140
+          ]
+        ]
+      },
+      {
+        "id": "w_ref_sub",
+        "node": "c_ref_out",
+        "points": [
+          [
+            260,
+            440
+          ],
+          [
+            320,
+            440
+          ]
+        ]
+      },
+      {
+        "id": "w_fb_sub",
+        "node": "out",
+        "points": [
+          [
+            260,
+            480
+          ],
+          [
+            320,
+            480
+          ]
+        ]
+      },
+      {
+        "id": "w_sub_pi",
+        "node": "sub1_out",
+        "points": [
+          [
+            400,
+            460
+          ],
+          [
+            460,
+            460
+          ]
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "lb_NET_FB_OUT",
+        "node": "out",
+        "x": 260,
+        "y": 480,
+        "rot": 180
+      },
+      {
+        "id": "lb_NET_DUTY_TX",
+        "node": "duty_cmd",
+        "x": 540,
+        "y": 460,
+        "rot": 0
+      },
+      {
+        "id": "lb_NET_DUTY_RX",
+        "node": "duty_cmd",
+        "x": 200,
+        "y": 200,
+        "rot": 180
+      },
+      {
+        "id": "lb_NET_OUT_SRC",
+        "node": "out",
+        "x": 900,
+        "y": 140,
+        "rot": 0
+      }
+    ],
+    "annotations": [
+      {
+        "id": "ann_buck_pi_title",
+        "kind": "text",
+        "x": -140,
+        "y": 0,
+        "text": "Buck converter 24 to 12 V (Closed-Loop PI)",
+        "color": "#000000",
+        "fontSize": 13
+      }
+    ]
+  },
+  "probes": [
+    "I(d)",
+    "I(L)",
+    "I(c)",
+    "V(out)"
+  ]
+}

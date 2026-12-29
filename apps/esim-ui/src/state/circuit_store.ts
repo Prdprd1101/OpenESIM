@@ -103,10 +103,10 @@ export function switchActiveDoc(ws: WorkspaceCircuitState, docId: string): Works
 
 export function addBlankTab(ws: WorkspaceCircuitState): WorkspaceCircuitState {
   const num = ws.docs.length + 1;
-  const id = `sheet_${Date.now()}`;
+  const id = `sheet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const doc: CircuitDocument = {
     id,
-    fileName: `schematic_${num}.esim.json`,
+    fileName: `untitled_${num}.esim.json`,
     dirty: false,
     circuit: createBlankCircuit(),
     history: createUndoHistory<CircuitFile>(50),
@@ -114,6 +114,49 @@ export function addBlankTab(ws: WorkspaceCircuitState): WorkspaceCircuitState {
   return {
     docs: [...ws.docs, doc],
     activeDocId: id,
+  };
+}
+
+export function openCircuitInNewTab(
+  ws: WorkspaceCircuitState,
+  fileName: string,
+  circuit: CircuitFile,
+): { state: WorkspaceCircuitState; docId: string } {
+  const laidOut = autoLayoutMissingElements(circuit);
+  const active = getActiveDoc(ws);
+  // Reuse active tab if it is a completely clean, blank untitled sheet
+  const isCleanBlank =
+    active &&
+    !active.dirty &&
+    active.circuit.electrical.length === 0 &&
+    active.circuit.layout.wires.length === 0;
+  if (isCleanBlank) {
+    return {
+      docId: active.id,
+      state: {
+        ...ws,
+        docs: ws.docs.map((d) =>
+          d.id === active.id
+            ? { ...d, fileName, dirty: false, circuit: laidOut, history: createUndoHistory<CircuitFile>(50) }
+            : d,
+        ),
+      },
+    };
+  }
+  const id = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const doc: CircuitDocument = {
+    id,
+    fileName,
+    dirty: false,
+    circuit: laidOut,
+    history: createUndoHistory<CircuitFile>(50),
+  };
+  return {
+    docId: id,
+    state: {
+      docs: [...ws.docs, doc],
+      activeDocId: id,
+    },
   };
 }
 

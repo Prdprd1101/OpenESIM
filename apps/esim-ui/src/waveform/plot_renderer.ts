@@ -184,12 +184,17 @@ export function computeFftFreqRange(
   return { fMinHz, fMaxHz: nyquist > 0 ? Math.min(nyquist, fMaxHz) : fMaxHz };
 }
 
-function formatFreqTick(hz: number): string {
-  if (hz >= 1000) {
+export function formatFreqTick(hz: number, stepHz?: number): string {
+  const safeStep = stepHz !== undefined && Number.isFinite(stepHz) ? Math.abs(stepHz) : Math.max(1, Math.abs(hz) * 0.1);
+  if (Math.abs(hz) < safeStep * 1e-6) return "0Hz";
+  if (Math.abs(hz) >= 1000) {
     const khz = hz / 1000;
-    return Number.isInteger(khz) ? `${khz}kHz` : `${khz.toFixed(1)}kHz`;
+    const stepKhz = safeStep / 1000;
+    const dec = stepKhz >= 1 ? 0 : Math.min(3, Math.max(1, Math.ceil(-Math.log10(Math.max(stepKhz, 1e-6)))));
+    return `${dec === 0 ? Math.round(khz) : khz.toFixed(dec)}kHz`;
   }
-  return `${Math.round(hz)}Hz`;
+  const dec = safeStep >= 1 ? 0 : Math.min(3, Math.max(1, Math.ceil(-Math.log10(Math.max(safeStep, 1e-6)))));
+  return `${dec === 0 ? Math.round(hz) : hz.toFixed(dec)}Hz`;
 }
 
 function toFftYVal(mag: number, scale: "linear" | "db"): number {
@@ -467,14 +472,14 @@ export function drawSimviewBasePlot(
   for (const tv of xTicksMain) {
     const ratio = opts.fftOn ? (tv - fMinHz) / fSpan : (tv - tStart) / tSpan;
     const gx = PLOT_PAD_L + ratio * plotW;
-    const lbl = opts.fftOn ? formatFreqTick(tv) : formatTimeTickMs(tv, xStepMain);
+    const lbl = opts.fftOn ? formatFreqTick(tv, xStepMain) : formatTimeTickMs(tv, xStepMain);
     ctx.fillText(lbl, gx, height - 8);
   }
 }
 
 /**
  * Layer 2 (Transparent Interactive Overlay Canvas): Cursors X1/X2 and Zoom Drag Box.
- * Uses clearRect without re-allocating canvas buffers for 60fps interaction.
+ * Works in BOTH Time-Domain and FFT modes (V1.3.0).
  */
 export function drawSimviewOverlay(
   canvas: HTMLCanvasElement,
@@ -486,7 +491,6 @@ export function drawSimviewOverlay(
   if (!ctx || width <= 0 || height <= 0) return;
 
   syncCanvasSize(canvas, ctx, width, height);
-  if (opts.fftOn) return;
 
   const isDark = opts.theme === "dark";
   const plotW = Math.max(40, width - PLOT_PAD_L - PLOT_PAD_R);
@@ -726,14 +730,14 @@ export function exportSimviewSvg(width: number, height: number, opts: PlotDrawOp
   for (const tv of xTicksMain) {
     const ratio = opts.fftOn ? (tv - fMinHz) / fSpan : (tv - tStart) / tSpan;
     const gx = PLOT_PAD_L + ratio * plotW;
-    const lbl = opts.fftOn ? formatFreqTick(tv) : formatTimeTickMs(tv, xStepMain);
+    const lbl = opts.fftOn ? formatFreqTick(tv, xStepMain) : formatTimeTickMs(tv, xStepMain);
     lines.push(
       `<text x="${gx.toFixed(1)}" y="${H - 8}" font-family="Consolas,monospace" font-size="10" fill="${txtCol}" text-anchor="middle">${escapeXml(lbl)}</text>`,
     );
   }
 
-  // Dual Cursors (X1 Blue, X2 Red) matching Canvas output
-  if (opts.cursorsOn && !opts.fftOn) {
+  // Dual Cursors (X1 Blue, X2 Red) matching Canvas output (Time & FFT modes — V1.3.0)
+  if (opts.cursorsOn) {
     const cx1 = PLOT_PAD_L + opts.x1Norm * plotW;
     const cx2 = PLOT_PAD_L + opts.x2Norm * plotW;
     const yBottom = H - PLOT_PAD_B;

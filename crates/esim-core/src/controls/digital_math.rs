@@ -642,3 +642,187 @@ impl ControlBlock for LowPassFilterBlock {
         self.y_prev
     }
 }
+
+// ---------------------------------------------------------------------------
+// Rotational Mechanical Sensor Blocks (V1.3.0 §2.3)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MechQuantity {
+    Rpm,
+    Omega,
+    Theta,
+    Torque,
+}
+
+/// Rotational Speed/Torque Sensor (`SpeedTorqueSensor`, `in: [shaft_net]`, `out: sig_out`).
+/// Reads mechanical shaft state published by `MechanicalShaftNetwork` (`__mech.{shaft_net}.*`).
+pub struct SpeedTorqueSensorBlock {
+    id: String,
+    inputs: Vec<String>,
+    out: String,
+    quantity: MechQuantity,
+}
+
+impl SpeedTorqueSensorBlock {
+    pub fn from_def(def: &ControlBlockDef) -> Self {
+        let quantity = match def
+            .param_str(&["quantity", "Quantity", "mode", "Mode"])
+            .unwrap_or("rpm")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "omega" | "rad_s" => MechQuantity::Omega,
+            "theta" | "angle" | "rad" => MechQuantity::Theta,
+            "torque" | "torque_nm" | "nm" => MechQuantity::Torque,
+            _ => MechQuantity::Rpm,
+        };
+        Self {
+            id: def.id.clone(),
+            inputs: def.inputs.clone(),
+            out: def.out.clone(),
+            quantity,
+        }
+    }
+}
+
+impl ControlBlock for SpeedTorqueSensorBlock {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn inputs(&self) -> &[String] {
+        &self.inputs
+    }
+    fn output(&self) -> &str {
+        &self.out
+    }
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, _dt: f64, _time: f64) -> f64 {
+        let Some(raw) = self.inputs.first() else {
+            return 0.0;
+        };
+        let (sign, net) = strip_signal_sign(raw);
+        let suffix = match self.quantity {
+            MechQuantity::Rpm => "rpm",
+            MechQuantity::Omega => "omega",
+            MechQuantity::Theta => "theta",
+            MechQuantity::Torque => "torque",
+        };
+        let key = format!("__mech.{}.{}", net, suffix);
+        let val = signals
+            .get(&key)
+            .copied()
+            .or_else(|| signals.get(net).copied())
+            .unwrap_or(0.0);
+        sign * val
+    }
+}
+
+/// Quadrature Optical Encoder (`Encoder`, `in: [shaft_net]`, `out: sig_a`, `params: { ppr, v_high, out_b, out_z }`).
+/// Generates quadrature square waves `A`, `B` (90 deg phase shift following rotation direction)
+/// and index pulse `Z` (1 pulse per revolution).
+pub struct EncoderBlock {
+    id: String,
+    inputs: Vec<String>,
+    out: String,
+    out_b: Option<String>,
+    out_z: Option<String>,
+    ppr: f64,
+    v_high: f64,
+    last_b: f64,
+    last_z: f64,
+}
+
+impl EncoderBlock {
+    pub fn from_def(def: &ControlBlockDef) -> Self {
+        let ppr = def.param_f64(&["ppr", "PPR"]).unwrap_or(100.0).max(1.0);
+        let v_high = def.param_f64(&["v_high", "V_high", "vhigh"]).unwrap_or(5.0);
+        let out_b = def
+            .param_str(&["out_b", "b_out"])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let out_z = def
+            .param_str(&["out_z", "z_out"])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Self {
+            id: def.id.clone(),
+            inputs: def.inputs.clone(),
+            out: def.out.clone(),
+            out_b,
+            out_z,
+            ppr,
+            v_high,
+            last_b: 0.0,
+            last_z: 0.0,
+        }
+    }
+}
+
+impl ControlBlock for EncoderBlock {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn inputs(&self) -> &[String] {
+        &self.inputs
+    }
+    fn output(&self) -> &str {
+        &self.out
+    }
+    fn reset(&mut self) {
+        self.last_b = 0.0;
+        self.last_z = 0.0;
+    }
+    fn evaluate(&mut self, signals: &HashMap<String, f64>, _dt: f64, _time: f64) -> f64 {
+        let theta = self
+            .inputs
+            .first()
+            .map(|raw| {
+                let (sign, net) = strip_signal_sign(raw);
+                let key = format!("__mech.{}.theta", net);
+                sign * signals
+                    .get(&key)
+                    .copied()
+                    .or_else(|| signals.get(net).copied())
+                    .unwrap_or(0.0)
+            })
+            .unwrap_or(0.0);
+
+        let rev_frac = (theta / TAU).rem_euclid(1.0);
+        let pulse_frac = (rev_frac * self.ppr).rem_euclid(1.0);
+        let a_high = pulse_frac < 0.5;
+        // B lags A by 90 deg (0.25 cycle) for positive rotation, leads by 90 deg for negative rotation
+        let b_high = (pulse_frac - 0.25).rem_euclid(1.0) < 0.5;
+        let z_width = (0.5 / self.ppr).clamp(1e-4, 0.25);
+        let z_high = rev_frac < z_width;
+
+        self.last_b = if b_high { self.v_high } else { 0.0 };
+        self.last_z = if z_high { self.v_high } else { 0.0 };
+        if a_high { self.v_high } else { 0.0 }
+    }
+
+    fn extra_outputs(&self) -> Vec<(String, f64)> {
+        let mut outs = vec![
+            (format!("{}.b", self.id), self.last_b),
+            (format!("{}.z", self.id), self.last_z),
+        ];
+        if let Some(ref ob) = self.out_b {
+            outs.push((ob.clone(), self.last_b));
+        }
+        if let Some(ref oz) = self.out_z {
+            outs.push((oz.clone(), self.last_z));
+        }
+        outs
+    }
+
+    fn extra_output_names(&self) -> Vec<String> {
+        let mut names = vec![format!("{}.b", self.id), format!("{}.z", self.id)];
+        if let Some(ref ob) = self.out_b {
+            names.push(ob.clone());
+        }
+        if let Some(ref oz) = self.out_z {
+            names.push(oz.clone());
+        }
+        names
+    }
+}

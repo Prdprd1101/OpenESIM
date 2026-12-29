@@ -7,7 +7,7 @@ export type LibraryCategory =
   | "Sources"
   | "Math & Control"
   | "Digital & Logic"
-  | "Motors"
+  | "Motors & Mechanical"
   | "Probes & Ground"
   | "MCU & System";
 
@@ -371,6 +371,40 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     defaultParams: { i_rms: "0.01", seed: "42" },
     units: { i_rms: "A" },
   },
+  Battery: {
+    type: "Battery",
+    label: "Battery",
+    shortLabel: "Batt",
+    prefix: "BAT",
+    category: "Sources",
+    pins: [
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
+      { name: "soc_out", x: 40, y: 0 },
+    ],
+    defaultParams: { v_oc: "48", r_int: "0.05", capacity_ah: "10", soc_init: "80" },
+    units: { v_oc: "V", r_int: "Ω", capacity_ah: "Ah", soc_init: "%" },
+  },
+  PVPanel: {
+    type: "PVPanel",
+    label: "PV Panel",
+    shortLabel: "PV",
+    prefix: "PV",
+    category: "Sources",
+    pins: [
+      { name: "+", x: 0, y: -40 },
+      { name: "-", x: 0, y: 40 },
+    ],
+    defaultParams: {
+      v_oc: "37.2",
+      i_sc: "8.62",
+      v_mp: "30.4",
+      i_mp: "8.06",
+      irradiance: "1000",
+      temp_c: "25",
+    },
+    units: { v_oc: "V", i_sc: "A", v_mp: "V", i_mp: "A", irradiance: "W/m²", temp_c: "°C" },
+  },
 
   // === 5. Math & Control ===
   Constant: {
@@ -407,7 +441,7 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
   },
   Sum: {
     type: "Sum",
-    label: "Add",
+    label: "Sum (Summer)",
     shortLabel: "Sum",
     prefix: "SUM",
     category: "Math & Control",
@@ -528,8 +562,8 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
       { name: "in", x: -20, y: 0 },
       { name: "out", x: 20, y: 0 },
     ],
-    defaultParams: { freq: "20k", carrier_min: "0", carrier_max: "1" },
-    units: { freq: "Hz" },
+    defaultParams: { freq: "20k", carrier_min: "0", carrier_max: "1", invert: "0", dead_time: "0" },
+    units: { freq: "Hz", dead_time: "s" },
   },
   Limiter: {
     type: "Limiter",
@@ -619,7 +653,8 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
       { name: "b", x: -40, y: 0 },
       { name: "c", x: -40, y: 20 },
       { name: "theta", x: 0, y: 40 },
-      { name: "d", x: 40, y: 0 },
+      { name: "d", x: 40, y: -20 },
+      { name: "q", x: 40, y: 20 },
     ],
     defaultParams: {},
   },
@@ -633,7 +668,9 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
       { name: "d", x: -40, y: -20 },
       { name: "q", x: -40, y: 20 },
       { name: "theta", x: 0, y: 40 },
-      { name: "a", x: 40, y: 0 },
+      { name: "a", x: 40, y: -20 },
+      { name: "b", x: 40, y: 0 },
+      { name: "c", x: 40, y: 20 },
     ],
     defaultParams: {},
   },
@@ -810,17 +847,40 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     units: { t_dead: "s" },
   },
 
-  // === 7. Motors ===
+  // === 7. Motors & Mechanical ===
+  DCMotor: {
+    type: "DCMotor",
+    label: "DC Motor",
+    shortLabel: "DCM",
+    prefix: "DCM",
+    category: "Motors & Mechanical",
+    pins: [
+      { name: "pos", x: -40, y: -20 },
+      { name: "neg", x: -40, y: 20 },
+      { name: "shaft", x: 40, y: 0 },
+    ],
+    defaultParams: {
+      ra: "0.5",
+      la: "2m",
+      ke: "0.1",
+      kt: "0.1",
+      j: "0.002",
+      b: "0.001",
+      t_load: "0",
+    },
+    units: { ra: "Ω", la: "H", t_load: "N·m" },
+  },
   PMSM: {
     type: "PMSM",
     label: "PMSM Motor",
     shortLabel: "PMSM",
     prefix: "M",
-    category: "Motors",
+    category: "Motors & Mechanical",
     pins: [
       { name: "a", x: -40, y: -20 },
       { name: "b", x: -40, y: 0 },
       { name: "c", x: -40, y: 20 },
+      { name: "shaft", x: 40, y: 0 },
     ],
     defaultParams: {
       rs: "0.5",
@@ -839,11 +899,12 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     label: "Induction Motor",
     shortLabel: "IM",
     prefix: "IM",
-    category: "Motors",
+    category: "Motors & Mechanical",
     pins: [
       { name: "a", x: -40, y: -20 },
       { name: "b", x: -40, y: 0 },
       { name: "c", x: -40, y: 20 },
+      { name: "shaft", x: 40, y: 0 },
     ],
     defaultParams: {
       rs: "1.2",
@@ -863,11 +924,12 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
     label: "BLDC Motor",
     shortLabel: "BLDC",
     prefix: "BLDC",
-    category: "Motors",
+    category: "Motors & Mechanical",
     pins: [
       { name: "a", x: -40, y: -20 },
       { name: "b", x: -40, y: 0 },
       { name: "c", x: -40, y: 20 },
+      { name: "shaft", x: 40, y: 0 },
     ],
     defaultParams: {
       rs: "0.4",
@@ -880,6 +942,71 @@ export const SYMBOL_DEFS: Record<ComponentType, SymbolMeta> = {
       t_load: "0.5",
     },
     units: { rs: "Ω", ls: "H", t_load: "N·m" },
+  },
+  MechanicalLoad: {
+    type: "MechanicalLoad",
+    label: "Mechanical Load",
+    shortLabel: "Load",
+    prefix: "ML",
+    category: "Motors & Mechanical",
+    pins: [
+      { name: "shaft_in", x: -40, y: 0 },
+      { name: "ext_torque", x: 0, y: 40 },
+    ],
+    defaultParams: { mode: "constant", t_const: "0.5", b_viscous: "0.002", k_quad: "1e-4" },
+    units: { t_const: "N·m" },
+  },
+  Inertia: {
+    type: "Inertia",
+    label: "Inertia / Flywheel",
+    shortLabel: "Inertia",
+    prefix: "J",
+    category: "Motors & Mechanical",
+    pins: [
+      { name: "shaft_a", x: -40, y: 0 },
+      { name: "shaft_b", x: 40, y: 0 },
+    ],
+    defaultParams: { j: "0.01", b: "0" },
+    units: { j: "kg·m²" },
+  },
+  Gearbox: {
+    type: "Gearbox",
+    label: "Gearbox",
+    shortLabel: "Gear",
+    prefix: "GB",
+    category: "Motors & Mechanical",
+    pins: [
+      { name: "shaft_in", x: -40, y: 0 },
+      { name: "shaft_out", x: 40, y: 0 },
+    ],
+    defaultParams: { ratio: "5", efficiency: "0.95" },
+  },
+  SpeedTorqueSensor: {
+    type: "SpeedTorqueSensor",
+    label: "Speed / Torque Sensor",
+    shortLabel: "Sens",
+    prefix: "ST",
+    category: "Motors & Mechanical",
+    pins: [
+      { name: "shaft_in", x: -40, y: 0 },
+      { name: "out", x: 40, y: 0 },
+    ],
+    defaultParams: { quantity: "rpm" },
+  },
+  Encoder: {
+    type: "Encoder",
+    label: "Quadrature Encoder",
+    shortLabel: "Enc",
+    prefix: "ENC",
+    category: "Motors & Mechanical",
+    pins: [
+      { name: "shaft_in", x: -40, y: 0 },
+      { name: "a", x: 40, y: -20 },
+      { name: "b", x: 40, y: 0 },
+      { name: "z", x: 40, y: 20 },
+    ],
+    defaultParams: { ppr: "100", v_high: "5" },
+    units: { v_high: "V" },
   },
 
   // === 8. Probes & Ground ===
@@ -1051,36 +1178,15 @@ export const ELEMENT_BAR_ITEMS: ComponentType[] = [
   "Resistor",
   "Inductor",
   "Capacitor",
-  "IdealDiode",
-  "ZenerDiode",
-  "MOSFET",
-  "IGBT",
-  "BJT",
-  "IdealSwitch",
-  "OpAmp",
+  "Transformer",
   "DCSource",
   "ACSource",
   "SquareVoltageSource",
-  "PWMGate",
+  "Constant",
   "VoltageProbe",
   "DiffVoltageProbe",
   "CurrentProbe",
   "NetLabel",
-  "Constant",
-  "SineSource",
-  "Add",
-  "Gain",
-  "Integrator",
-  "PI",
-  "Comparator",
-  "AndGate",
-  "OrGate",
-  "NotGate",
-  "MCU",
-  "SimControl",
-  "PMSM",
-  "Transformer",
-  "CustomBlock",
 ];
 
 export const LIB_TREE_DATA: Array<{ name: LibraryCategory; items: ComponentType[] }> = [
@@ -1098,6 +1204,8 @@ export const LIB_TREE_DATA: Array<{ name: LibraryCategory; items: ComponentType[
       "MultiStepVoltageSource",
       "VoltageNoiseSource",
       "CurrentNoiseSource",
+      "Battery",
+      "PVPanel",
     ],
   },
   {
@@ -1106,6 +1214,7 @@ export const LIB_TREE_DATA: Array<{ name: LibraryCategory; items: ComponentType[
       "Constant",
       "SineSource",
       "Add",
+      "Sum",
       "Subtract",
       "Multiply",
       "Divide",
@@ -1143,7 +1252,20 @@ export const LIB_TREE_DATA: Array<{ name: LibraryCategory; items: ComponentType[
       "DeadTime",
     ],
   },
-  { name: "Motors", items: ["PMSM", "InductionMotor", "BLDC"] },
+  {
+    name: "Motors & Mechanical",
+    items: [
+      "DCMotor",
+      "PMSM",
+      "InductionMotor",
+      "BLDC",
+      "MechanicalLoad",
+      "Inertia",
+      "Gearbox",
+      "SpeedTorqueSensor",
+      "Encoder",
+    ],
+  },
   {
     name: "Probes & Ground",
     items: ["VoltageProbe", "DiffVoltageProbe", "CurrentProbe", "Ground", "IsolatedGround", "NetLabel"],
@@ -1740,6 +1862,12 @@ export function drawComponentSymbol(
       ctx.fill();
       ctx.stroke();
 
+      // Right-side mechanical shaft stub (V1.3.0)
+      ctx.beginPath();
+      ctx.moveTo(24, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+
       ctx.fillStyle = colors.text;
       ctx.font = "bold 12px 'Segoe UI', Arial, sans-serif";
       ctx.textAlign = "center";
@@ -1748,6 +1876,187 @@ export function drawComponentSymbol(
       ctx.fillStyle = colors.param;
       ctx.font = "bold 8px Consolas, monospace";
       ctx.fillText(type === "PMSM" ? "3~ PM" : type === "InductionMotor" ? "3~ IM" : "BLDC", 2, 9);
+      break;
+    }
+    case "DCMotor": {
+      ctx.beginPath();
+      ctx.moveTo(-40, -20);
+      ctx.lineTo(-16, -20);
+      ctx.moveTo(-40, 20);
+      ctx.lineTo(-16, 20);
+      ctx.moveTo(24, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(2, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 12px 'Segoe UI', Arial, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("M", 2, -5);
+      ctx.fillStyle = colors.param;
+      ctx.font = "bold 8.5px Consolas, monospace";
+      ctx.fillText("DC", 2, 9);
+      break;
+    }
+    case "Battery": {
+      ctx.beginPath();
+      ctx.moveTo(0, -40);
+      ctx.lineTo(0, -10);
+      ctx.moveTo(0, 10);
+      ctx.lineTo(0, 40);
+      ctx.moveTo(16, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      // Multi-cell battery plates
+      ctx.beginPath();
+      ctx.moveTo(-14, -10);
+      ctx.lineTo(14, -10);
+      ctx.moveTo(-8, -3);
+      ctx.lineTo(8, -3);
+      ctx.moveTo(-14, 4);
+      ctx.lineTo(14, 4);
+      ctx.moveTo(-8, 10);
+      ctx.lineTo(8, 10);
+      ctx.stroke();
+      ctx.fillStyle = colors.param;
+      ctx.font = "bold 7.5px Consolas, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("SOC", 18, -7);
+      break;
+    }
+    case "PVPanel": {
+      ctx.beginPath();
+      ctx.moveTo(0, -40);
+      ctx.lineTo(0, -20);
+      ctx.moveTo(0, 20);
+      ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.fillRect(-18, -20, 36, 40);
+      ctx.strokeRect(-18, -20, 36, 40);
+      // Solar grid + light arrows
+      ctx.beginPath();
+      ctx.moveTo(-18, 0);
+      ctx.lineTo(18, 0);
+      ctx.moveTo(0, -20);
+      ctx.lineTo(0, 20);
+      ctx.moveTo(-30, -14);
+      ctx.lineTo(-21, -7);
+      ctx.moveTo(-30, -4);
+      ctx.lineTo(-21, 3);
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("PV", 0, -9);
+      break;
+    }
+    case "MechanicalLoad": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-24, 0);
+      ctx.moveTo(0, 22);
+      ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.fillRect(-24, -22, 48, 44);
+      ctx.strokeRect(-24, -22, 48, 44);
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 9px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("LOAD", 0, -4);
+      ctx.fillStyle = colors.param;
+      ctx.font = "8px Consolas, monospace";
+      ctx.fillText("T_L", 0, 9);
+      break;
+    }
+    case "Inertia": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-18, 0);
+      ctx.moveTo(18, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 12px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("J", 0, 1);
+      break;
+    }
+    case "Gearbox": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-22, 0);
+      ctx.moveTo(22, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-10, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(12, 0, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 8px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("N:1", 0, 0);
+      break;
+    }
+    case "SpeedTorqueSensor": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-24, 0);
+      ctx.moveTo(24, 0);
+      ctx.lineTo(40, 0);
+      ctx.stroke();
+      ctx.fillRect(-24, -18, 48, 36);
+      ctx.strokeRect(-24, -18, 48, 36);
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("ω / T", 0, -4);
+      ctx.fillStyle = colors.param;
+      ctx.font = "8px Consolas, monospace";
+      ctx.fillText(String(params?.quantity ?? "rpm").toUpperCase(), 0, 8);
+      break;
+    }
+    case "Encoder": {
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(-26, 0);
+      ctx.moveTo(26, -20);
+      ctx.lineTo(40, -20);
+      ctx.moveTo(26, 0);
+      ctx.lineTo(40, 0);
+      ctx.moveTo(26, 20);
+      ctx.lineTo(40, 20);
+      ctx.stroke();
+      ctx.fillRect(-26, -26, 52, 52);
+      ctx.strokeRect(-26, -26, 52, 52);
+      ctx.fillStyle = colors.text;
+      ctx.font = "bold 8.5px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("ENC", -4, 0);
+      ctx.fillStyle = colors.param;
+      ctx.font = "7.5px Consolas, monospace";
+      ctx.textAlign = "right";
+      ctx.fillText("A", 23, -18);
+      ctx.fillText("B", 23, 0);
+      ctx.fillText("Z", 23, 18);
       break;
     }
     case "Transformer": {
@@ -1796,6 +2105,25 @@ export function drawComponentSymbol(
         ctx.lineTo(-28, 20);
         ctx.moveTo(0, 26);
         ctx.lineTo(0, 40);
+        ctx.moveTo(28, -20);
+        ctx.lineTo(40, -20);
+        ctx.moveTo(28, 0);
+        ctx.lineTo(40, 0);
+        ctx.moveTo(28, 20);
+        ctx.lineTo(40, 20);
+      } else if (type === "ClarkePark") {
+        ctx.moveTo(-40, -20);
+        ctx.lineTo(-28, -20);
+        ctx.moveTo(-40, 0);
+        ctx.lineTo(-28, 0);
+        ctx.moveTo(-40, 20);
+        ctx.lineTo(-28, 20);
+        ctx.moveTo(0, 26);
+        ctx.lineTo(0, 40);
+        ctx.moveTo(28, -20);
+        ctx.lineTo(40, -20);
+        ctx.moveTo(28, 20);
+        ctx.lineTo(40, 20);
       } else {
         ctx.moveTo(-40, -20);
         ctx.lineTo(-28, -20);
@@ -1803,13 +2131,9 @@ export function drawComponentSymbol(
         ctx.lineTo(-28, 0);
         ctx.moveTo(-40, 20);
         ctx.lineTo(-28, 20);
-        if (type === "ClarkePark") {
-          ctx.moveTo(0, 26);
-          ctx.lineTo(0, 40);
-        }
+        ctx.moveTo(28, 0);
+        ctx.lineTo(40, 0);
       }
-      ctx.moveTo(28, 0);
-      ctx.lineTo(40, 0);
       ctx.stroke();
 
       ctx.fillRect(-28, -26, 56, 52);

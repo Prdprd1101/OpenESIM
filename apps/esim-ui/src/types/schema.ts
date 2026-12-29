@@ -28,6 +28,8 @@ export type ComponentType =
   | "MultiStepVoltageSource"
   | "VoltageNoiseSource"
   | "CurrentNoiseSource"
+  | "Battery"
+  | "PVPanel"
   // Math & Control
   | "Constant"
   | "SineSource"
@@ -64,10 +66,16 @@ export type ComponentType =
   | "SRLatch"
   | "Multiplexer"
   | "DeadTime"
-  // Motors
+  // Motors & Mechanical
+  | "DCMotor"
   | "PMSM"
   | "InductionMotor"
   | "BLDC"
+  | "MechanicalLoad"
+  | "Inertia"
+  | "Gearbox"
+  | "SpeedTorqueSensor"
+  | "Encoder"
   // Probes & Ground
   | "VoltageProbe"
   | "DiffVoltageProbe"
@@ -114,6 +122,8 @@ export const CONTROL_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   "SRLatch",
   "Multiplexer",
   "DeadTime",
+  "SpeedTorqueSensor",
+  "Encoder",
 ]);
 
 export type RotationDeg = 0 | 90 | 180 | 270;

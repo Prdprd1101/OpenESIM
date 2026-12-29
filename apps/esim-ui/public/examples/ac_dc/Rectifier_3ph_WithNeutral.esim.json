@@ -1,0 +1,485 @@
+{
+  "schema_version": "0.2",
+  "simulation": {
+    "dt_max": 1e-05,
+    "t_stop": 0.06,
+    "solver": "tr_bdf2"
+  },
+  "electrical": [
+    {
+      "id": "Va",
+      "type": "ACSource",
+      "nodes": [
+        "va",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "0"
+      }
+    },
+    {
+      "id": "Vb",
+      "type": "ACSource",
+      "nodes": [
+        "vb",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "-120"
+      }
+    },
+    {
+      "id": "Vc",
+      "type": "ACSource",
+      "nodes": [
+        "vc",
+        "gnd"
+      ],
+      "params": {
+        "v_amp": "311",
+        "Freq": "50",
+        "Phase": "-240"
+      }
+    },
+    {
+      "id": "GND1",
+      "type": "Ground",
+      "nodes": [
+        "gnd"
+      ],
+      "params": {}
+    },
+    {
+      "id": "D1",
+      "type": "IdealDiode",
+      "nodes": [
+        "va",
+        "out"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D2",
+      "type": "IdealDiode",
+      "nodes": [
+        "vb",
+        "out"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "D3",
+      "type": "IdealDiode",
+      "nodes": [
+        "vc",
+        "out"
+      ],
+      "params": {
+        "Vf": "0.7",
+        "Ron": "1m"
+      }
+    },
+    {
+      "id": "C1",
+      "type": "Capacitor",
+      "nodes": [
+        "out",
+        "gnd"
+      ],
+      "params": {
+        "C": "470u"
+      }
+    },
+    {
+      "id": "R1",
+      "type": "Resistor",
+      "nodes": [
+        "out",
+        "gnd"
+      ],
+      "params": {
+        "R": "10"
+      }
+    },
+    {
+      "id": "VP_VA",
+      "type": "VoltageProbe",
+      "nodes": [
+        "va"
+      ],
+      "params": {
+        "Name": "V(va)"
+      }
+    },
+    {
+      "id": "VP_OUT",
+      "type": "VoltageProbe",
+      "nodes": [
+        "out"
+      ],
+      "params": {
+        "Name": "V(out)"
+      }
+    },
+    {
+      "id": "SIM1",
+      "type": "SimControl",
+      "nodes": [],
+      "params": {
+        "dt": "10u",
+        "T_total": "60m",
+        "Solver": "tr_bdf2"
+      }
+    }
+  ],
+  "controls": [],
+  "mcu": [],
+  "layout": {
+    "grid_size": 20,
+    "components": {
+      "Va": {
+        "x": 160,
+        "y": 160,
+        "rot": 90,
+        "display": [
+          "v_amp",
+          "Phase"
+        ]
+      },
+      "Vb": {
+        "x": 160,
+        "y": 260,
+        "rot": 90,
+        "display": [
+          "v_amp",
+          "Phase"
+        ]
+      },
+      "Vc": {
+        "x": 160,
+        "y": 360,
+        "rot": 90,
+        "display": [
+          "v_amp",
+          "Phase"
+        ]
+      },
+      "GND1": {
+        "x": 100,
+        "y": 440,
+        "rot": 0,
+        "display": []
+      },
+      "D1": {
+        "x": 320,
+        "y": 160,
+        "rot": 90,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D2": {
+        "x": 320,
+        "y": 260,
+        "rot": 90,
+        "display": [
+          "Vf"
+        ]
+      },
+      "D3": {
+        "x": 320,
+        "y": 360,
+        "rot": 90,
+        "display": [
+          "Vf"
+        ]
+      },
+      "C1": {
+        "x": 480,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "C"
+        ]
+      },
+      "R1": {
+        "x": 580,
+        "y": 260,
+        "rot": 0,
+        "display": [
+          "R"
+        ]
+      },
+      "VP_VA": {
+        "x": 240,
+        "y": 120,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "VP_OUT": {
+        "x": 580,
+        "y": 120,
+        "rot": 0,
+        "display": [
+          "Name"
+        ]
+      },
+      "SIM1": {
+        "x": 0,
+        "y": 60,
+        "rot": 0,
+        "display": [
+          "dt",
+          "T_total",
+          "Solver"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "id": "w_n_bus",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            160
+          ],
+          [
+            100,
+            160
+          ],
+          [
+            100,
+            420
+          ]
+        ]
+      },
+      {
+        "id": "w_nb",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            260
+          ],
+          [
+            100,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_nc",
+        "node": "gnd",
+        "points": [
+          [
+            120,
+            360
+          ],
+          [
+            100,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w_va",
+        "node": "va",
+        "points": [
+          [
+            200,
+            160
+          ],
+          [
+            280,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_vpva",
+        "node": "va",
+        "points": [
+          [
+            240,
+            140
+          ],
+          [
+            240,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_vb",
+        "node": "vb",
+        "points": [
+          [
+            200,
+            260
+          ],
+          [
+            280,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_vc",
+        "node": "vc",
+        "points": [
+          [
+            200,
+            360
+          ],
+          [
+            280,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w_out_v",
+        "node": "out",
+        "points": [
+          [
+            360,
+            160
+          ],
+          [
+            400,
+            160
+          ],
+          [
+            400,
+            360
+          ],
+          [
+            360,
+            360
+          ]
+        ]
+      },
+      {
+        "id": "w_out_2",
+        "node": "out",
+        "points": [
+          [
+            360,
+            260
+          ],
+          [
+            400,
+            260
+          ]
+        ]
+      },
+      {
+        "id": "w_out_t",
+        "node": "out",
+        "points": [
+          [
+            400,
+            160
+          ],
+          [
+            580,
+            160
+          ],
+          [
+            580,
+            220
+          ]
+        ]
+      },
+      {
+        "id": "w_out_c",
+        "node": "out",
+        "points": [
+          [
+            480,
+            220
+          ],
+          [
+            480,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_out_p",
+        "node": "out",
+        "points": [
+          [
+            580,
+            140
+          ],
+          [
+            580,
+            160
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_r",
+        "node": "gnd",
+        "points": [
+          [
+            100,
+            400
+          ],
+          [
+            580,
+            400
+          ],
+          [
+            580,
+            300
+          ]
+        ]
+      },
+      {
+        "id": "w_gnd_c",
+        "node": "gnd",
+        "points": [
+          [
+            480,
+            300
+          ],
+          [
+            480,
+            400
+          ]
+        ]
+      }
+    ],
+    "labels": [],
+    "annotations": [
+      {
+        "id": "ann_title",
+        "kind": "text",
+        "x": -80,
+        "y": 20,
+        "text": "Rectifier 3-Ph With Neutral (3-Pulse, 311Vpk 50Hz, R=10, C=470uF)",
+        "color": "#000000",
+        "fontSize": 13
+      }
+    ]
+  },
+  "probes": [
+    "V(va)",
+    "V(out)"
+  ]
+}

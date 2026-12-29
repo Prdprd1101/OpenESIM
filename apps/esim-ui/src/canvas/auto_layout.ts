@@ -43,15 +43,48 @@ function estimateLabelWidth(comp: ElectricalComponent, displayKeys: string[]): n
 
 function getControlPinRoles(comp: ElectricalComponent): {
   inputs: string[];
-  output: string;
+  outputs: Array<{ pinIdx: number; signal: string }>;
 } {
   if (comp.type === "Constant" || comp.type === "SineSource") {
-    return { inputs: [], output: stripSignalSign(comp.nodes[0] ?? "") };
+    const sig = stripSignalSign(comp.nodes[0] ?? "");
+    return { inputs: [], outputs: sig ? [{ pinIdx: 0, signal: sig }] : [] };
   }
-  if (comp.nodes.length === 0) return { inputs: [], output: "" };
-  const output = stripSignalSign(comp.nodes[comp.nodes.length - 1] ?? "");
-  const inputs = comp.nodes.slice(0, -1).map(stripSignalSign).filter(Boolean);
-  return { inputs, output };
+  if (comp.type === "ClarkePark") {
+    const inputs = comp.nodes.slice(0, 4).map(stripSignalSign);
+    const outputs: Array<{ pinIdx: number; signal: string }> = [];
+    const dSig = stripSignalSign(comp.nodes[4] ?? "");
+    const qSig = stripSignalSign(comp.nodes[5] ?? String(comp.params.out_q ?? ""));
+    if (dSig) outputs.push({ pinIdx: 4, signal: dSig });
+    if (qSig) outputs.push({ pinIdx: 5, signal: qSig });
+    return { inputs, outputs };
+  }
+  if (comp.type === "InvPark") {
+    const inputs = comp.nodes.slice(0, 3).map(stripSignalSign);
+    const outputs: Array<{ pinIdx: number; signal: string }> = [];
+    const aSig = stripSignalSign(comp.nodes[3] ?? "");
+    const bSig = stripSignalSign(comp.nodes[4] ?? String(comp.params.out_b ?? ""));
+    const cSig = stripSignalSign(comp.nodes[5] ?? String(comp.params.out_c ?? ""));
+    if (aSig) outputs.push({ pinIdx: 3, signal: aSig });
+    if (bSig) outputs.push({ pinIdx: 4, signal: bSig });
+    if (cSig) outputs.push({ pinIdx: 5, signal: cSig });
+    return { inputs, outputs };
+  }
+  if (comp.type === "Encoder") {
+    const inputs = comp.nodes.slice(0, 1).map(stripSignalSign);
+    const outputs: Array<{ pinIdx: number; signal: string }> = [];
+    const aSig = stripSignalSign(comp.nodes[1] ?? "");
+    const bSig = stripSignalSign(comp.nodes[2] ?? String(comp.params.out_b ?? ""));
+    const zSig = stripSignalSign(comp.nodes[3] ?? String(comp.params.out_z ?? ""));
+    if (aSig) outputs.push({ pinIdx: 1, signal: aSig });
+    if (bSig) outputs.push({ pinIdx: 2, signal: bSig });
+    if (zSig) outputs.push({ pinIdx: 3, signal: zSig });
+    return { inputs, outputs };
+  }
+  if (comp.nodes.length === 0) return { inputs: [], outputs: [] };
+  const outIdx = comp.nodes.length - 1;
+  const output = stripSignalSign(comp.nodes[outIdx] ?? "");
+  const inputs = comp.nodes.slice(0, -1).map(stripSignalSign);
+  return { inputs, outputs: output ? [{ pinIdx: outIdx, signal: output }] : [] };
 }
 
 /**
@@ -213,6 +246,15 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
         }
       }
     }
+    if (mappedType === "ClarkePark" && typeof params.out_q === "string" && params.out_q.trim()) {
+      nodes.push(params.out_q.trim());
+    } else if (mappedType === "InvPark") {
+      if (typeof params.out_b === "string" && params.out_b.trim()) nodes.push(params.out_b.trim());
+      if (typeof params.out_c === "string" && params.out_c.trim()) nodes.push(params.out_c.trim());
+    } else if (mappedType === "Encoder") {
+      if (typeof params.out_b === "string" && params.out_b.trim()) nodes.push(params.out_b.trim());
+      if (typeof params.out_z === "string" && params.out_z.trim()) nodes.push(params.out_z.trim());
+    }
     if (mappedType === "Sum" && !params.signs && !params.Signs && derivedSigns.length >= 2) {
       params.signs = derivedSigns;
     }
@@ -290,18 +332,19 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
     cursorY = snapToGrid(cursorY + elecRows * rowSpacing + 40);
   }
 
-  // 2. Place missing control blocks grouped by connected signal chains (e.g. Phase A, B, C rows)
+  // 2. Place missing control blocks grouped by connected signal chains (multi-output aware — [V1.3-07])
   const ctrlById = new Map<string, ElectricalComponent>();
-  const producerBySignal = new Map<string, string>();
+  const producerBySignal = new Map<string, { compId: string; outPinIdx: number }>();
   const consumersBySignal = new Map<string, Array<{ compId: string; inIdx: number }>>();
 
   for (const comp of missingControls) {
     ctrlById.set(comp.id, comp);
     const roles = getControlPinRoles(comp);
-    if (roles.output) {
-      producerBySignal.set(roles.output, comp.id);
+    for (const out of roles.outputs) {
+      producerBySignal.set(out.signal, { compId: comp.id, outPinIdx: out.pinIdx });
     }
     roles.inputs.forEach((sig, inIdx) => {
+      if (!sig) return;
       const list = consumersBySignal.get(sig) ?? [];
       list.push({ compId: comp.id, inIdx });
       consumersBySignal.set(sig, list);
@@ -311,12 +354,12 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
   // Build undirected adjacency among missingControls to discover independent signal chains/groups
   const adj = new Map<string, Set<string>>();
   for (const comp of missingControls) adj.set(comp.id, new Set());
-  for (const [sig, prodId] of producerBySignal.entries()) {
+  for (const [sig, prod] of producerBySignal.entries()) {
     const consumers = consumersBySignal.get(sig) ?? [];
     for (const { compId } of consumers) {
-      if (compId !== prodId) {
-        adj.get(prodId)?.add(compId);
-        adj.get(compId)?.add(prodId);
+      if (compId !== prod.compId) {
+        adj.get(prod.compId)?.add(compId);
+        adj.get(compId)?.add(prod.compId);
       }
     }
   }
@@ -349,6 +392,7 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
   }
   const groupPlacements: GroupPlacement[] = [];
   const stageWidths = new Map<number, number>();
+  const globalStageOf = new Map<string, number>();
 
   for (const grp of groups) {
     const grpSet = new Set(grp);
@@ -360,11 +404,12 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
     }
     for (const id of grp) {
       const roles = getControlPinRoles(ctrlById.get(id)!);
-      if (!roles.output) continue;
-      for (const { compId } of consumersBySignal.get(roles.output) ?? []) {
-        if (grpSet.has(compId) && compId !== id) {
-          outEdges.get(id)?.push(compId);
-          inDeg.set(compId, (inDeg.get(compId) ?? 0) + 1);
+      for (const out of roles.outputs) {
+        for (const { compId } of consumersBySignal.get(out.signal) ?? []) {
+          if (grpSet.has(compId) && compId !== id) {
+            outEdges.get(id)?.push(compId);
+            inDeg.set(compId, (inDeg.get(compId) ?? 0) + 1);
+          }
         }
       }
     }
@@ -390,6 +435,7 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
     }
     for (const id of grp) {
       if (!stageOf.has(id)) stageOf.set(id, 0);
+      globalStageOf.set(id, stageOf.get(id)!);
     }
 
     const stages = new Map<number, string[]>();
@@ -413,14 +459,14 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
     groupPlacements.push({ stages, maxStage, maxRows });
   }
 
-  // Compute X coordinate center for each stage column with generous label + bus-routing clearance
+  // Compute X coordinate center for each stage column with generous label + tag clearance
   const stageCenterX = new Map<number, number>();
   let runningX = baseX;
   const maxGlobalStage = Math.max(0, ...Array.from(stageWidths.keys()));
   for (let st = 0; st <= maxGlobalStage; st++) {
-    const colW = snapToGrid(Math.max(180, stageWidths.get(st) ?? 180));
+    const colW = snapToGrid(Math.max(200, stageWidths.get(st) ?? 200));
     stageCenterX.set(st, snapToGrid(runningX + colW / 2));
-    runningX += colW + 80; // 80px dedicated routing corridor between columns
+    runningX += colW + 100;
   }
 
   // Place each group cleanly in its own vertical band (no label or wire overlap)
@@ -450,7 +496,7 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
   const nextLabels: LabelLayout[] = [...(circuit.layout.labels ?? [])];
   const labelPosKeys = new Set(nextLabels.map((l) => `${l.node}@${l.x},${l.y}`));
 
-  const ensureLabel = (node: string, x: number, y: number) => {
+  const ensureLabel = (node: string, x: number, y: number, rot: 0 | 90 | 180 | 270 = 0) => {
     const key = `${node}@${x},${y}`;
     if (labelPosKeys.has(key)) return;
     labelPosKeys.add(key);
@@ -459,7 +505,7 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
       node,
       x,
       y,
-      rot: 0,
+      rot,
     });
   };
 
@@ -490,15 +536,19 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
     }
   }
 
-  // 3b. Connect control signal chains producer.out -> consumer.in[inIdx] via clean vertical corridor
-  for (const [sig, prodId] of producerBySignal.entries()) {
-    const prodComp = ctrlById.get(prodId)!;
-    const prodLayout = nextLayouts[prodId];
+  // 3b. Connect control signal chains without wire-to-wire shorts ([V1.3-07]):
+  //     - Direct straight horizontal wire ONLY for adjacent-stage same-row 1-to-1 connections.
+  //     - Clean NetLabel tags (rot: 0 on output pin, rot: 180 on left-side input pin) for multi-output,
+  //       cross-stage, vertically offset, or fan-out nets so two signals can NEVER short on a shared busX!
+  for (const [sig, prod] of producerBySignal.entries()) {
+    const prodComp = ctrlById.get(prod.compId)!;
+    const prodLayout = nextLayouts[prod.compId];
     if (!prodLayout) continue;
     const prodPins = getComponentWorldPins(prodComp.type, prodLayout);
-    const outPin = prodPins[prodPins.length - 1];
+    const outPin = prodPins[prod.outPinIdx];
     if (!outPin) continue;
 
+    const prodStage = globalStageOf.get(prod.compId) ?? 0;
     const targets = (consumersBySignal.get(sig) ?? [])
       .map(({ compId, inIdx }) => {
         const cComp = ctrlById.get(compId);
@@ -506,75 +556,55 @@ export function autoLayoutMissingElements(circuit: CircuitFile): CircuitFile {
         if (!cComp || !cLayout) return null;
         const cPins = getComponentWorldPins(cComp.type, cLayout);
         const inPin = cPins[inIdx];
-        return inPin ? { compId, pin: inPin } : null;
+        if (!inPin) return null;
+        return { compId, pin: inPin, layout: cLayout, stage: globalStageOf.get(compId) ?? 0 };
       })
-      .filter((t): t is { compId: string; pin: [number, number] } => t !== null);
+      .filter(
+        (t): t is { compId: string; pin: [number, number]; layout: ComponentLayout; stage: number } =>
+          t !== null,
+      );
 
-    if (targets.length === 1 && targets[0].pin[1] === outPin[1] && targets[0].pin[0] > outPin[0]) {
-      // Straight unobstructed horizontal wire
+    const switchGatePins = existingSwitchGatePins.get(sig);
+    const hasExternalTap = Boolean((switchGatePins && switchGatePins.length > 0) || existingElecNodes.has(sig));
+
+    if (
+      targets.length === 1 &&
+      !hasExternalTap &&
+      targets[0].stage === prodStage + 1 &&
+      targets[0].pin[1] === outPin[1] &&
+      targets[0].pin[0] > outPin[0]
+    ) {
+      // Guaranteed unobstructed straight horizontal wire
       nextWires.push({
         id: `w_auto_${wireSeq++}`,
         node: sig,
         points: [outPin, targets[0].pin],
       });
-    } else if (targets.length > 0) {
-      // Fan-out or vertically offset connection: vertical trunk safely placed between producer & nearest consumer
-      const minTargetX = Math.min(...targets.map((t) => t.pin[0]));
-      const busX = snapToGrid(
-        minTargetX > outPin[0]
-          ? outPin[0] + Math.max(40, Math.min(80, Math.floor((minTargetX - outPin[0]) / 2)))
-          : outPin[0] + 40,
-      );
-      const allYs = [outPin[1], ...targets.map((t) => t.pin[1])];
-      const minY = Math.min(...allYs);
-      const maxY = Math.max(...allYs);
-
-      nextWires.push({
-        id: `w_auto_${wireSeq++}`,
-        node: sig,
-        points: [outPin, [busX, outPin[1]]],
-      });
-      if (maxY > minY) {
-        nextWires.push({
-          id: `w_auto_${wireSeq++}`,
-          node: sig,
-          points: [
-            [busX, minY],
-            [busX, maxY],
-          ],
-        });
-      }
+    } else if (targets.length > 0 || hasExternalTap) {
+      // Non-crossing NetLabel connection (rot: 0 pointing right from outPin, rot: 180 pointing left from inPin)
+      ensureLabel(sig, outPin[0], outPin[1], 0);
       for (const t of targets) {
-        nextWires.push({
-          id: `w_auto_${wireSeq++}`,
-          node: sig,
-          points: [[busX, t.pin[1]], t.pin],
-        });
+        const isLeftPin = t.pin[0] < t.layout.x;
+        ensureLabel(sig, t.pin[0], t.pin[1], isLeftPin ? 180 : 0);
       }
-    }
-
-    // Attach gate NetLabel on producer output when driving an existing switch's gate
-    const switchGatePins = existingSwitchGatePins.get(sig);
-    if (switchGatePins && switchGatePins.length > 0) {
-      ensureLabel(sig, outPin[0], outPin[1]);
-      for (const [gx, gy] of switchGatePins) {
-        ensureLabel(sig, gx, gy);
+      if (switchGatePins && switchGatePins.length > 0) {
+        for (const [gx, gy] of switchGatePins) {
+          ensureLabel(sig, gx, gy, 180);
+        }
       }
-    } else if (existingElecNodes.has(sig)) {
-      ensureLabel(sig, outPin[0], outPin[1]);
     }
   }
 
-  // 3c. Attach NetLabels for control inputs referencing existing electrical nodes (e.g. Err sensing `vout`)
+  // 3c. Attach NetLabels for control inputs referencing external electrical or motor/sensor signals (e.g. vout, M1.ia)
   for (const comp of missingControls) {
     const layout = nextLayouts[comp.id];
     if (!layout) continue;
     const roles = getControlPinRoles(comp);
     const pins = getComponentWorldPins(comp.type, layout);
     roles.inputs.forEach((sig, inIdx) => {
-      if (!producerBySignal.has(sig) && existingElecNodes.has(sig) && pins[inIdx]) {
-        ensureLabel(sig, pins[inIdx][0], pins[inIdx][1]);
-      }
+      if (!sig || producerBySignal.has(sig) || !pins[inIdx]) return;
+      const isLeftPin = pins[inIdx][0] < layout.x;
+      ensureLabel(sig, pins[inIdx][0], pins[inIdx][1], isLeftPin ? 180 : 0);
     });
   }
 

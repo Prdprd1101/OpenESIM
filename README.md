@@ -1,10 +1,10 @@
 # OpenESIM
 
-[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.2.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
+[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.3.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust)](crates/esim-core)
 
-**OpenESIM v1.2.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
+**OpenESIM v1.3.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
 
 > **⚠️ Legal Disclaimer & No Liability:** OpenESIM is early-stage open-source software provided **"AS IS"** without any warranty. It is intended for **education, learning, research, and prototyping only** — **NOT** for industrial, commercial, or safety-critical engineering designs. The authors and contributors accept **no legal liability** for any hardware damage, injury, financial loss, or design failure resulting from its use. See [Disclaimer & Limitation of Liability](#disclaimer--limitation-of-liability) below.
 
@@ -16,15 +16,15 @@
 
 | Package | Best For | How to Run |
 | :--- | :--- | :--- |
-| **`OpenESIM_1.2.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install, then launch **OpenESIM** from Start Menu |
-| **`OpenESIM_1.2.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
+| **`OpenESIM_1.3.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install, then launch **OpenESIM** from Start Menu |
+| **`OpenESIM_1.3.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
 | **`esim-desktop.exe`** *(Portable)* | No installation / USB | Extract portable folder and double-click `esim-desktop.exe` |
 
 ### First-Time Launch (Windows SmartScreen)
 Because OpenESIM is an unsigned open-source release, Windows may show *"Windows protected your PC"* on first launch: click **More info** → **Run anyway**.
 
 ### Download & First-Time Launch on macOS (Apple Silicon & Intel)
-Download `OpenESIM_1.2.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.2.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
+Download `OpenESIM_1.3.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.3.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
 1. **Right-click (or Control-click)** `OpenESIM.app` → **Open** → **Open**
 2. Or run in Terminal:
    ```bash
@@ -43,18 +43,18 @@ Download `OpenESIM_1.2.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.2.0
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **SIMVIEW Separate Zoom X & Zoom Y + Finer Y-Axis Ticks:** Dedicated **Zoom X** (time) and **Zoom Y** (vertical ripple zoom per subplot), adaptive `ms`/`µs`/`ns` deep-zoom time ticks, boundary-preserving `decimate_minmax`, 1-click Pan ↔ Cursor switching, and streamlined cursor metrics table.
-- **Auto-Cropped Schematic PNG Export:** Export clean 2× DPR schematic images tightly cropped to the circuit via **File → Export Schematic Image (PNG)...**.
-- **Drag-and-Drop File Opening (Desktop & Web):** Drag `.esim.json` or `.esim.res` files directly onto the OpenESIM window to open immediately.
-- **Reliable `SimControl` & Rotation Reset:** Latest `SimControl` always governs the time axis cleanly, and newly selected components always reset to `0°`.
-- **Faster Cross-Platform Releases:** `.github/workflows/release.yml` builds WASM once on Ubuntu and runs macOS ARM64/x64 sequentially for 100% reliable macOS `.dmg` builds.
+- **Power & Rotational Mechanical Level 2 Components:** Added `DCMotor`, `Battery` (live SOC), `PVPanel` (smooth MPPT I-V curve), optional `shaft` port on all 4 motors, plus `MechanicalLoad`, `Inertia`, `Gearbox`, `SpeedTorqueSensor`, and quadrature `Encoder` (`A`/`B`/`Z`).
+- **Multi-Tab Workspace + Single-Instance Desktop:** Open multiple circuits side-by-side in tabs (`+`), with `tauri-plugin-single-instance` ensuring only one Desktop window runs and routing double-clicked `.esim.json`/`.esim.res` files directly into new tabs.
+- **SIMVIEW FFT Cursors & Frequency Table:** Drag `X1`/`X2` cursors and `Zoom X` directly in FFT mode with live `F1 | F2 | dF | Mag1 | Mag2 | Fundamental | THD %` readouts.
+- **3-Group Examples (13 Circuits) & AI Authoring Guide:** Reorganized **File → Example** into `DC-DC (Converter)`, `AC-DC (Rectifier)`, and `DC-AC (Inverter)` (including `Inverter_3ph_dq_PI_R` and `Inverter_3ph_FOC_PMSM`), plus a comprehensive AI guide in [**docs/AI_CIRCUIT_GUIDE.md**](docs/AI_CIRCUIT_GUIDE.md).
+- **Compact Element Bar & QA Fixes (`V1.3-00`–`V1.3-07`):** Streamlined 14-button Element Bar, `ACSource Vpk` alias, `PWMGate` `invert` + `dead_time`, `Add` vs `Sum (Summer)` separation, and multi-output `ClarkePark`/`InvPark` auto-layout.
 - Full history: see [**CHANGELOG.md**](CHANGELOG.md).
 
 ---
 
-## Key Features (v1.2.0)
+## Key Features (v1.3.0)
 
 - **Headless Rust MNA Solver (`crates/esim-core`):** Transient `TR-BDF2` / `Backward Euler`, Dynamic Bitset LU Matrix Cache, `t = 0` Operating Point IC, exact zero-crossing `EventQueue`, and 0 V Ammeter `CurrentProbe` + `DiffVoltageProbe`.
 - **Power Electronics, Motor Drives & Control:** DC/AC/`PulseVoltageSource`, R/L/C, MOSFET/IGBT/Diode with Electrical High-Z Gate, `Transformer`, `PMSM` / `InductionMotor` / `BLDC` ($dq0$), `PLL`, `ClarkePark`, `InvPark`, `PI`, `PWM`, and safe expression **`CustomBlock`**.
@@ -77,6 +77,7 @@ Download `OpenESIM_1.2.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.2.0
 - `examples/` — 1-Click example circuits and MCU firmware (`examples/firmware/buck_pid.cpp`).
 - `scripts/` — Python AI API (`esim_ai_api.py`), MCP Server (`esim_mcp_server.py`), and smoke tests (`test_mcp_server.py`).
 - `docs/ADDING_COMPONENTS.md` — Guide for humans & AI to add new library parts, control blocks, and MNA components.
+- `docs/AI_CIRCUIT_GUIDE.md` — Complete AI authoring guide for generating valid OpenESIM v1.3.0 schematics, pin geometries, and headless CLI/MCP workflows.
 
 ### 1. Rust Core, CLI & Batch Sweep
 ```bash
