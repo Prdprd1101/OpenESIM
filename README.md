@@ -1,12 +1,30 @@
-# OpenESIM
+<p align="center">
+  <img src="docs/images/logo.png" width="180" alt="OpenESIM Logo" />
+</p>
 
-[![Download Latest](https://img.shields.io/badge/Download-Windows%20v2.0.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
-[![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE)
-[![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust)](crates/esim-core)
+<h1 align="center">OpenESIM</h1>
+
+<p align="center">
+  <a href="https://github.com/Prdprd1101/OpenESIM/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20v2.0.0-0078D4?style=for-the-badge&logo=windows" alt="Download Latest" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge" alt="License" /></a>
+  <a href="crates/esim-core"><img src="https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust" alt="Rust Core" /></a>
+</p>
 
 **OpenESIM v2.0.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
 
 > **⚠️ Legal Disclaimer & No Liability:** OpenESIM is early-stage open-source software provided **"AS IS"** without any warranty. It is intended for **education, learning, research, and prototyping only** — **NOT** for industrial, commercial, or safety-critical engineering designs. The authors and contributors accept **no legal liability** for any hardware damage, injury, financial loss, or design failure resulting from its use. See [Disclaimer & Limitation of Liability](#disclaimer--limitation-of-liability) below.
+
+---
+
+## Screenshots
+
+| Schematic Editor (`buck_closed_loop_pi`) |
+| :---: |
+| ![OpenESIM Schematic Editor](docs/images/schematic-editor.png) |
+
+| SIMVIEW Waveform Viewer (`X1`/`X2` Cursors & Live Measurements) |
+| :---: |
+| ![OpenESIM SIMVIEW Waveform Viewer](docs/images/simview-waveforms.png) |
 
 ---
 
