@@ -111,7 +111,7 @@
     {
       "id": "mcu1",
       "board": "arduino_uno",
-      "firmware": "../firmware/buck_pid.cpp",
+      "firmware": "firmware/buck_pid.cpp",
       "code": null,
       "pins": {
         "A0": "vout",
@@ -141,7 +141,7 @@
       "D1": {
         "x": 360,
         "y": 240,
-        "rot": 270,
+        "rot": 0,
         "display": []
       },
       "L1": {
@@ -178,7 +178,7 @@
       },
       "VP1": {
         "x": 720,
-        "y": 100,
+        "y": 120,
         "rot": 0,
         "display": [
           "Name"
@@ -196,6 +196,10 @@
         "rot": 0,
         "display": [
           "board"
+        ],
+        "label_offset": [
+          0,
+          56
         ]
       }
     },

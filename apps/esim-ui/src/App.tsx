@@ -44,6 +44,7 @@ import {
 } from "./examples/buck_converter";
 import { PMSM_FOC_EXAMPLE } from "./examples/pmsm_foc_drive";
 import { DiagnosticsDialog } from "./panels/DiagnosticsDialog";
+import { HomePage, type RecentFileEntry } from "./panels/HomePage";
 import { LibraryBrowser } from "./panels/LibraryBrowser";
 import { PropertiesDialog } from "./panels/PropertiesDialog";
 import { RightInspectorDock } from "./panels/RightInspectorDock";
@@ -53,6 +54,7 @@ import {
   addComponentToActiveDoc,
   addWireToActiveDoc,
   closeTab,
+  createBlankCircuit,
   createInitialWorkspaceState,
   deleteSelectedGroupFromActiveDoc,
   dragWireSegmentInActiveDoc,
@@ -75,8 +77,10 @@ import {
   updateComponentStyleInActiveDoc,
   updateMcuBlockInActiveDoc,
   updateWireColorInActiveDoc,
+  type CircuitDocument,
   type CopiedComponentSnapshot,
 } from "./state/circuit_store";
+import { createUndoHistory } from "./history/undo_manager";
 import { createInitialSimState } from "./state/sim_store";
 import { createInitialUiState, DEFAULT_STATUS_MSG } from "./state/ui_store";
 import { SYMBOL_DEFS } from "./symbols/iec_symbols";
@@ -84,6 +88,27 @@ import type { ComponentType, RotationDeg } from "./types/schema";
 import { attachCanvasShortcuts } from "./utils/shortcuts";
 import { SimviewModal } from "./waveform/SimviewModal";
 import type { SimviewScreen } from "./waveform/simview_store";
+
+const RECENT_FILES_KEY = "openesim_recent_files";
+const MAX_RECENT_FILES = 10;
+const EMPTY_FALLBACK_DOC: CircuitDocument = {
+  id: "__home__",
+  fileName: "untitled.esim.json",
+  dirty: false,
+  circuit: createBlankCircuit(),
+  history: createUndoHistory(1),
+};
+
+function loadRecentFiles(): RecentFileEntry[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_FILES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_RECENT_FILES) : [];
+  } catch {
+    return [];
+  }
+}
 
 export const App: React.FC = () => {
   const isDesktop = useMemo(() => isTauriRuntime(), []);
@@ -121,9 +146,27 @@ export const App: React.FC = () => {
     run: () => void;
   } | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [showHome, setShowHome] = useState(true);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(loadRecentFiles);
   const [simviewScreensByDoc, setSimviewScreensByDoc] = useState<Record<string, SimviewScreen[]>>({});
 
-  const activeDoc = getActiveDoc(workspace);
+  const recordRecentFile = useCallback((entry: Omit<RecentFileEntry, "openedAt">) => {
+    setRecentFiles((prev) => {
+      const next: RecentFileEntry[] = [
+        { ...entry, openedAt: Date.now() },
+        ...prev.filter((r) => r.name !== entry.name || r.path !== entry.path),
+      ].slice(0, MAX_RECENT_FILES);
+      try {
+        window.localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const isHomeView = showHome || workspace.docs.length === 0;
+  const activeDoc = getActiveDoc(workspace) ?? EMPTY_FALLBACK_DOC;
   const activeBaseDir = docBaseDirs[activeDoc.id];
   const activePrimaryMcu = activeDoc.circuit.mcu?.[0];
   const activeExternalMcuCode = activePrimaryMcu?.firmware
@@ -221,7 +264,7 @@ export const App: React.FC = () => {
               recoveredCount++;
             } else if (existsById) {
               nextWs = switchActiveDoc(nextWs, entry.docId);
-              const targetName = getActiveDoc(nextWs).fileName;
+              const targetName = getActiveDoc(nextWs)?.fileName ?? recoveredName;
               nextWs = loadCircuitIntoActiveDoc(nextWs, targetName, parsed);
               recoveredCount++;
             }
@@ -264,6 +307,7 @@ export const App: React.FC = () => {
 
   // Live Pre-Simulation Linter whenever active circuit changes
   useEffect(() => {
+    if (isHomeView) return;
     let cancelled = false;
     const json = serializeCircuitJson(activeDoc.circuit, false);
     engine.lintCircuit(json, activeBaseDir).then((res) => {
@@ -274,7 +318,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeDoc.circuit, activeBaseDir, engine]);
+  }, [isHomeView, activeDoc.circuit, activeBaseDir, engine]);
 
   const setStatus = useCallback((msg: string) => {
     setUi((u) => ({ ...u, statusMessage: msg }));
@@ -324,7 +368,7 @@ export const App: React.FC = () => {
       ghostRot: 0,
       wireStart: null,
       annotationDrag: null,
-      statusMessage: `Place ${part.part_id} (${part.manufacturer}) — Left-Click to stamp, Right-Click/R to rotate, ESC to cancel.`,
+      statusMessage: `Place ${part.part_id} (${part.manufacturer}) — Left-Click to place, Right-Click/R to rotate, ESC to cancel.`,
     }));
   }, []);
 
@@ -701,6 +745,7 @@ export const App: React.FC = () => {
   const handleSwitchDoc = useCallback(
     (docId: string) => {
       releaseCurrentRun();
+      setShowHome(false);
       setWorkspace((ws) => switchActiveDoc(ws, docId));
       setSim(createInitialSimState());
       setDiagDialog(null);
@@ -775,6 +820,7 @@ export const App: React.FC = () => {
 
   const handleNewBlankTab = useCallback(() => {
     releaseCurrentRun();
+    setShowHome(false);
     setWorkspace((ws) => addBlankTab(ws));
     setSim(createInitialSimState());
     setDiagDialog(null);
@@ -798,6 +844,8 @@ export const App: React.FC = () => {
         const opened = await openCircuitJsonDialog();
         if (!opened) return;
         releaseCurrentRun();
+        setShowHome(false);
+        recordRecentFile({ name: opened.fileName, path: opened.filePath });
         setWorkspace((ws) => {
           const { state, docId } = openCircuitInNewTab(ws, opened.fileName, opened.circuit);
           setDocFilePaths((prev) => ({ ...prev, [docId]: opened.filePath }));
@@ -821,7 +869,7 @@ export const App: React.FC = () => {
       return;
     }
     fileInputRef.current?.click();
-  }, [isDesktop, releaseCurrentRun, handleFitToPage, setStatus]);
+  }, [isDesktop, releaseCurrentRun, recordRecentFile, handleFitToPage, setStatus]);
 
   const handleOpenCircuitPrompt = useCallback(async () => {
     await runOpenCircuitDialog();
@@ -955,6 +1003,8 @@ export const App: React.FC = () => {
   const handleLoadExample = useCallback(
     (fileName: string, template: typeof BUCK_CLOSED_LOOP_PI_EXAMPLE) => {
       releaseCurrentRun();
+      setShowHome(false);
+      recordRecentFile({ name: fileName });
       const cloned = structuredClone(template);
       setWorkspace((ws) => {
         const { state, docId } = openCircuitInNewTab(ws, fileName, cloned);
@@ -975,7 +1025,7 @@ export const App: React.FC = () => {
       }));
       requestAnimationFrame(() => handleFitToPage(cloned));
     },
-    [releaseCurrentRun, handleFitToPage],
+    [releaseCurrentRun, recordRecentFile, handleFitToPage],
   );
 
   const handleLoadExampleUrl = useCallback(
@@ -986,6 +1036,8 @@ export const App: React.FC = () => {
         const text = await res.text();
         const parsed = parseCircuitFile(text);
         releaseCurrentRun();
+        setShowHome(false);
+        recordRecentFile({ name: fileName, url });
         setWorkspace((ws) => {
           const { state, docId } = openCircuitInNewTab(ws, fileName, parsed);
           setDocFilePaths((prev) => ({ ...prev, [docId]: undefined }));
@@ -1012,7 +1064,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [releaseCurrentRun, handleFitToPage, handleLoadExample, setStatus],
+    [releaseCurrentRun, recordRecentFile, handleFitToPage, handleLoadExample, setStatus],
   );
 
   const handleOpenSimControl = useCallback(() => {
@@ -1294,6 +1346,7 @@ export const App: React.FC = () => {
   ]);
 
   useEffect(() => {
+    if (isHomeView) return;
     const draw = () => {
       if (canvasRef.current) {
         renderSchematic(canvasRef.current, activeDoc.circuit, ui, sim.diagnostics);
@@ -1302,7 +1355,7 @@ export const App: React.FC = () => {
     draw();
     window.addEventListener("resize", draw);
     return () => window.removeEventListener("resize", draw);
-  }, [activeDoc.circuit, ui, sim.diagnostics]);
+  }, [isHomeView, activeDoc.circuit, ui, sim.diagnostics]);
 
   const toolCallbacks: CanvasToolCallbacks = useMemo(
     () => ({
@@ -1450,7 +1503,7 @@ export const App: React.FC = () => {
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [handleZoomBy, startupStage]);
+  }, [handleZoomBy, startupStage, isHomeView]);
 
   const handleOpenFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1459,8 +1512,14 @@ export const App: React.FC = () => {
       try {
         releaseCurrentRun();
         const parsed = parseCircuitFile(txt);
-        setDocFilePaths((prev) => ({ ...prev, [activeDoc.id]: undefined }));
-        setWorkspace((ws) => loadCircuitIntoActiveDoc(ws, file.name, parsed));
+        setShowHome(false);
+        recordRecentFile({ name: file.name });
+        setWorkspace((ws) => {
+          const { state, docId } = openCircuitInNewTab(ws, file.name, parsed);
+          setDocFilePaths((prev) => ({ ...prev, [docId]: undefined }));
+          setDocBaseDirs((prev) => ({ ...prev, [docId]: undefined }));
+          return state;
+        });
         setSim(createInitialSimState());
         setUi((u) => ({
           ...u,
@@ -1824,6 +1883,8 @@ export const App: React.FC = () => {
     {
       id: "Window",
       items: [
+        { label: "Home", action: () => setShowHome(true) },
+        { sep: true },
         { label: "Split Schematic / SIMVIEW", action: () => handleOpenSimview(true) },
         {
           label: "Minimize / Restore SIMVIEW",
@@ -1839,7 +1900,7 @@ export const App: React.FC = () => {
         {
           label: "About OpenESIM",
           action: () =>
-            setStatus("OpenESIM v1.3.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
+            setStatus("OpenESIM v2.0.0 | Open-Source Mixed-Mode Power Electronics Simulator (Apache-2.0 OR MIT)"),
         },
       ],
     },
@@ -1862,7 +1923,7 @@ export const App: React.FC = () => {
                   ? "Initializing Simulation Engine..."
                   : "Loading Parts Library..."}
               </span>
-              <span className="startup-splash-brand">OpenESIM v1.3.0</span>
+              <span className="startup-splash-brand">OpenESIM v2.0.0</span>
             </div>
             <div className="startup-splash-track">
               <div
@@ -1961,11 +2022,26 @@ export const App: React.FC = () => {
       <TabBar
         docs={workspace.docs}
         activeDocId={workspace.activeDocId}
+        showHome={isHomeView}
+        onShowHome={() => setShowHome(true)}
         onSwitchDoc={handleSwitchDoc}
         onCloseTab={handleCloseTab}
         onNewTab={handleNewBlankTab}
       />
 
+      {isHomeView ? (
+        <HomePage
+          recentFiles={recentFiles}
+          onNewBlank={handleNewBlankTab}
+          onOpenFile={() => void handleOpenCircuitPrompt()}
+          onOpenExample={(item) => void handleLoadExampleUrl(item.fileName, item.url)}
+          onOpenRecent={(entry) => {
+            if (entry.path) void openDroppedDiskPath(entry.path);
+            else if (entry.url) void handleLoadExampleUrl(entry.name, entry.url);
+            else void handleOpenCircuitPrompt();
+          }}
+        />
+      ) : (
       <div id="workspace">
         <LibraryBrowser
           open={ui.leftDockOpen}
@@ -2091,6 +2167,7 @@ export const App: React.FC = () => {
           onClose={() => setUi((u) => ({ ...u, rightDockOpen: false }))}
         />
       </div>
+      )}
 
       <StatusBar
         statusMessage={ui.statusMessage}

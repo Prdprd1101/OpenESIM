@@ -52,17 +52,10 @@ export function createBlankCircuit(): CircuitFile {
 }
 
 export function createInitialWorkspaceState(): WorkspaceCircuitState {
+  // V2.0.0: Start on Homepage with zero open tabs (no empty untitled tab left open)
   return {
-    docs: [
-      {
-        id: "untitled",
-        fileName: "untitled.esim.json",
-        dirty: false,
-        circuit: createBlankCircuit(),
-        history: createUndoHistory<CircuitFile>(50),
-      },
-    ],
-    activeDocId: "untitled",
+    docs: [],
+    activeDocId: "",
   };
 }
 
@@ -82,7 +75,8 @@ export function resetActiveDocToBlank(ws: WorkspaceCircuitState): WorkspaceCircu
   };
 }
 
-export function getActiveDoc(ws: WorkspaceCircuitState): CircuitDocument {
+export function getActiveDoc(ws: WorkspaceCircuitState): CircuitDocument | null {
+  if (ws.docs.length === 0) return null;
   return ws.docs.find((d) => d.id === ws.activeDocId) ?? ws.docs[0];
 }
 
@@ -165,18 +159,10 @@ export function closeTab(ws: WorkspaceCircuitState, docId: string): WorkspaceCir
   if (idx === -1) return ws;
 
   if (ws.docs.length <= 1) {
-    const id = `untitled_${Date.now()}`;
+    // V2.0.0: Closing the last tab returns cleanly to Homepage
     return {
-      docs: [
-        {
-          id,
-          fileName: "untitled.esim.json",
-          dirty: false,
-          circuit: createBlankCircuit(),
-          history: createUndoHistory<CircuitFile>(50),
-        },
-      ],
-      activeDocId: id,
+      docs: [],
+      activeDocId: "",
     };
   }
 
@@ -273,6 +259,7 @@ export function addComponentToActiveDoc(
   partId?: string,
 ): { state: WorkspaceCircuitState; createdId: string; blocked?: boolean } {
   const active = getActiveDoc(ws);
+  if (!active) return { state: ws, createdId: "", blocked: true };
   if (type !== "NetLabel" && hasComponentOverlap(active.circuit, x, y)) {
     return { state: ws, createdId: "", blocked: true };
   }

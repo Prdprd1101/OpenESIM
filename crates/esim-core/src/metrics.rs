@@ -9,6 +9,10 @@ pub struct SignalMetrics {
     pub rms: f64,
     pub min: f64,
     pub max: f64,
+    #[serde(rename = "tMin", default)]
+    pub t_min: f64,
+    #[serde(rename = "tMax", default)]
+    pub t_max: f64,
     pub ripple_pp: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overshoot_pct: Option<f64>,
@@ -46,6 +50,8 @@ pub fn compute_metrics(values: &[f32]) -> SignalMetrics {
             rms: 0.0,
             min: 0.0,
             max: 0.0,
+            t_min: 0.0,
+            t_max: 0.0,
             ripple_pp: 0.0,
             overshoot_pct: None,
             thd_pct: None,
@@ -75,6 +81,8 @@ pub fn compute_metrics(values: &[f32]) -> SignalMetrics {
         rms: (sum_sq / n).sqrt(),
         min,
         max,
+        t_min: 0.0,
+        t_max: 0.0,
         ripple_pp: max - min,
         overshoot_pct: None,
         thd_pct: None,
@@ -117,14 +125,18 @@ pub fn compute_metrics_window(
             let mut sq_area = 0.0_f64;
             let mut min = f64::INFINITY;
             let mut max = f64::NEG_INFINITY;
+            let mut t_min = t_slice[0];
+            let mut t_max = t_slice[0];
 
-            for &v in v_slice {
+            for (&t, &v) in t_slice.iter().zip(v_slice.iter()) {
                 let vf = v as f64;
                 if vf < min {
                     min = vf;
+                    t_min = t;
                 }
                 if vf > max {
                     max = vf;
+                    t_max = t;
                 }
             }
 
@@ -144,15 +156,25 @@ pub fn compute_metrics_window(
                 rms: (sq_area / total_dt).max(0.0).sqrt(),
                 min,
                 max,
+                t_min,
+                t_max,
                 ripple_pp: max - min,
                 overshoot_pct: None,
                 thd_pct: None,
             }
         } else {
-            compute_metrics(v_slice)
+            let mut fallback = compute_metrics(v_slice);
+            fallback.t_min = t_slice[0];
+            fallback.t_max = t_slice[0];
+            fallback
         }
     } else {
-        compute_metrics(v_slice)
+        let mut fallback = compute_metrics(v_slice);
+        if let Some(&t0) = t_slice.first() {
+            fallback.t_min = t0;
+            fallback.t_max = t0;
+        }
+        fallback
     };
 
     // Overshoot relative to steady-state average using global waveform maximum.
@@ -618,6 +640,35 @@ mod tests {
         // 3. Completely out-of-range zoom returns 0 points cleanly
         let chunk_oor = decimate_minmax("vout", &time, &vals, 5.0e-3, 6.0e-3, 800);
         assert_eq!(chunk_oor.point_count, 0);
+    }
+
+    #[test]
+    fn test_metrics_window_t_min_t_max_cursor_snap() {
+        // 50 Hz sine wave over [0, 0.04 s]:
+        // - Over full window [0, 0.04]: max at t = 0.005 s (5 ms), min at t = 0.015 s (15 ms)
+        // - Over sub-window [0.02, 0.04]: max at t = 0.025 s (25 ms), min at t = 0.035 s (35 ms)
+        let n = 4000usize;
+        let t_end = 0.04_f64;
+        let time: Vec<f64> = (0..=n).map(|i| t_end * (i as f64) / (n as f64)).collect();
+        let vals: Vec<f32> = time
+            .iter()
+            .map(|&t| (10.0 * (2.0 * PI * 50.0 * t).sin()) as f32)
+            .collect();
+
+        let m_full = compute_metrics_window(&time, &vals, Some(0.0), Some(t_end));
+        assert!((m_full.max - 10.0).abs() < 1e-3);
+        assert!((m_full.min + 10.0).abs() < 1e-3);
+        assert!((m_full.t_max - 0.005).abs() < 2e-4 || (m_full.t_max - 0.025).abs() < 2e-4);
+        assert!((m_full.t_min - 0.015).abs() < 2e-4 || (m_full.t_min - 0.035).abs() < 2e-4);
+
+        let m_sub = compute_metrics_window(&time, &vals, Some(0.02), Some(0.04));
+        assert!((m_sub.t_max - 0.025).abs() < 2e-4, "Expected tMax ~ 0.025s, got {:.6}s", m_sub.t_max);
+        assert!((m_sub.t_min - 0.035).abs() < 2e-4, "Expected tMin ~ 0.035s, got {:.6}s", m_sub.t_min);
+
+        // Verify JSON serialization uses exact camelCase keys `tMin` and `tMax`
+        let json = serde_json::to_string(&m_sub).unwrap();
+        assert!(json.contains("\"tMin\""), "Missing tMin in JSON: {}", json);
+        assert!(json.contains("\"tMax\""), "Missing tMax in JSON: {}", json);
     }
 
     #[test]

@@ -864,6 +864,8 @@ export class PreviewEngineAdapter implements EngineClient {
     let sumSq = 0;
     let min = Infinity;
     let max = -Infinity;
+    let tMin = start;
+    let tMax = start;
     let globalMax = -Infinity;
     let n = 0;
 
@@ -873,13 +875,19 @@ export class PreviewEngineAdapter implements EngineClient {
       if (srcTime[i] >= start && srcTime[i] <= end) {
         sum += v;
         sumSq += v * v;
-        if (v < min) min = v;
-        if (v > max) max = v;
+        if (v < min) {
+          min = v;
+          tMin = srcTime[i];
+        }
+        if (v > max) {
+          max = v;
+          tMax = srcTime[i];
+        }
         n++;
       }
     }
 
-    if (n === 0) return { avg: 0, rms: 0, min: 0, max: 0, ripplePp: 0, overshootPct: 0 };
+    if (n === 0) return { avg: 0, rms: 0, min: 0, max: 0, ripplePp: 0, tMin: start, tMax: start, overshootPct: 0 };
 
     const avg = sum / n;
     const rms = Math.sqrt(sumSq / n);
@@ -895,6 +903,8 @@ export class PreviewEngineAdapter implements EngineClient {
       min,
       max,
       ripplePp: max - min,
+      tMin,
+      tMax,
       overshootPct,
     };
   }

@@ -497,7 +497,7 @@ export function getToolStatusText(tool: UiState["tool"], placingType: ComponentT
   }
   if (tool === "place" && placingType) {
     const def = SYMBOL_DEFS[placingType];
-    return `Place ${def.label}: Left-Click to stamp | Right-Click or R to rotate 90° | ESC to cancel.`;
+    return `Place ${def.label}: Left-Click to place | Right-Click or R to rotate 90° | ESC to cancel.`;
   }
   return "Ready | Double-click element for properties | Click Pin or W: Wire | Right-Click/R: Rotate | F8: Run Sim";
 }

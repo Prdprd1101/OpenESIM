@@ -70,6 +70,8 @@ export interface SignalMetrics {
   min: number;
   max: number;
   ripplePp: number;
+  tMin?: number;
+  tMax?: number;
   overshootPct?: number;
   thdPct?: number;
 }

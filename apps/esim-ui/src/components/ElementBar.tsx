@@ -47,7 +47,7 @@ export const ElementBar: React.FC<ElementBarProps> = ({
               key={type}
               type="button"
               className={`el-btn ${isActive ? "active" : ""}`}
-              data-tooltip={`Place ${def.label} (Click-to-Stamp)`}
+              data-tooltip={`Place ${def.label}`}
               onClick={() => onSelectElement(type)}
             >
               <svg

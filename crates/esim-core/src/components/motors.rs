@@ -46,10 +46,10 @@ fn stamp_star_delta_winding(
     let ia = i_eq[0] - mean;
     let ib = i_eq[1] - mean;
     let ic = i_eq[2] - mean;
-    // Inject current INTO each phase node (from ground reference, net sum == 0)
-    mna.stamp_current_source(None, na, ia);
-    mna.stamp_current_source(None, nb, ib);
-    mna.stamp_current_source(None, nc, ic);
+    // Draw current FROM each phase node into the motor winding (Passive Sign Convention, net sum == 0)
+    mna.stamp_current_source(na, None, ia);
+    mna.stamp_current_source(nb, None, ib);
+    mna.stamp_current_source(nc, None, ic);
 }
 
 #[inline]

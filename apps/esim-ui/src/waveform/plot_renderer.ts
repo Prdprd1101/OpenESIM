@@ -109,10 +109,57 @@ export function computeNiceTicks(min: number, max: number, targetCount = 5): num
   return ticks;
 }
 
-function formatAxisNum(val: number, step: number): string {
-  if (Math.abs(val) < 1e-9) return "0";
+/**
+ * V2.0.0 Engineering Auto-Unit Formatter (1–999 scale down to µV / nV — task_v2.0.0 §2.2).
+ */
+export function formatEngUnit(val: number, baseUnit = ""): string {
+  const unit = baseUnit.trim();
+  if (!Number.isFinite(val)) return unit ? `0 ${unit}` : "0";
+  const abs = Math.abs(val);
+  if (abs === 0 || abs < 1e-9) {
+    return unit ? `0 ${unit}` : "0";
+  }
+  let scaled = val;
+  let prefix = "";
+  if (abs >= 1e6) {
+    scaled = val / 1e6;
+    prefix = "M";
+  } else if (abs >= 1e3) {
+    scaled = val / 1e3;
+    prefix = "k";
+  } else if (abs >= 1) {
+    scaled = val;
+    prefix = "";
+  } else if (abs >= 1e-3) {
+    scaled = val * 1e3;
+    prefix = "m";
+  } else if (abs >= 1e-6) {
+    scaled = val * 1e6;
+    prefix = "µ";
+  } else {
+    scaled = val * 1e9;
+    prefix = "n";
+  }
+
+  const sAbs = Math.abs(scaled);
+  const dec = sAbs >= 100 ? 1 : sAbs >= 10 ? 2 : 3;
+  const numStr = scaled.toFixed(dec).replace(/\.?0+$/, (m) => (m.startsWith(".") ? "" : m));
+  // Keep at least 1 decimal for cleaner alignment when fractional
+  const finalNum = numStr === "-0" ? "0" : numStr;
+  const suffix = `${prefix}${unit}`;
+  return suffix ? `${finalNum} ${suffix}` : finalNum;
+}
+
+function formatAxisNum(val: number, step: number, baseUnit = ""): string {
+  if (Math.abs(val) < 1e-9) return baseUnit ? `0${baseUnit}` : "0";
+  if (baseUnit && Math.abs(val) < 1) {
+    return formatEngUnit(val, baseUnit).replace(/\s+/g, "");
+  }
+  if (baseUnit && Math.abs(val) >= 1000) {
+    return formatEngUnit(val, baseUnit).replace(/\s+/g, "");
+  }
   if (step >= 1) return String(Math.round(val * 100) / 100);
-  const dec = Math.min(4, Math.max(1, Math.ceil(-Math.log10(step))));
+  const dec = Math.min(4, Math.max(1, Math.ceil(-Math.log10(Math.max(step, 1e-12)))));
   return val.toFixed(dec);
 }
 
@@ -330,6 +377,10 @@ export function drawSimviewBasePlot(
       ? computeNiceTicks(fMinHz, fMaxHz, 6)
       : computeNiceTicks(tStart, tEnd, 6);
 
+    const primarySig = screen.signals[0];
+    const primaryUnit = primarySig
+      ? getSignalStyle(primarySig, Math.max(0, opts.allSignals.indexOf(primarySig))).unit
+      : "";
     ctx.strokeStyle = gridCol;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
@@ -346,7 +397,7 @@ export function drawSimviewBasePlot(
       const lbl =
         opts.fftOn && opts.fftSettings.scale === "db"
           ? `${Math.round(val)}dB`
-          : formatAxisNum(val, yStep);
+          : formatAxisNum(val, yStep, primaryUnit);
       ctx.fillText(lbl, PLOT_PAD_L - 6, gy + 3);
     }
     for (const tv of xTicks) {
@@ -620,6 +671,10 @@ export function exportSimviewSvg(width: number, height: number, opts: PlotDrawOp
     const { minV, maxV } = computeScreenYBounds(screen, opts, fMinHz, fMaxHz);
     const vSpan = Math.max(1e-9, maxV - minV);
 
+    const primarySigSvg = screen.signals[0];
+    const primaryUnitSvg = primarySigSvg
+      ? getSignalStyle(primarySigSvg, Math.max(0, opts.allSignals.indexOf(primarySigSvg))).unit
+      : "";
     const targetYTicks = Math.max(5, Math.min(10, Math.floor(h / 28)));
     const yTicks = computeNiceTicks(minV, maxV, targetYTicks);
     const yStep = yTicks.length >= 2 ? yTicks[1] - yTicks[0] : vSpan / targetYTicks;
@@ -628,7 +683,7 @@ export function exportSimviewSvg(width: number, height: number, opts: PlotDrawOp
       const yTxt =
         opts.fftOn && opts.fftSettings.scale === "db"
           ? `${Math.round(val)}dB`
-          : formatAxisNum(val, yStep);
+          : formatAxisNum(val, yStep, primaryUnitSvg);
       lines.push(
         `<line x1="${PLOT_PAD_L}" y1="${gy.toFixed(1)}" x2="${PLOT_PAD_L + plotW}" y2="${gy.toFixed(1)}" stroke="${gridCol}" stroke-dasharray="3 3"/>`,
         `<text x="${PLOT_PAD_L - 6}" y="${(gy + 3).toFixed(1)}" font-family="Consolas,monospace" font-size="10" fill="${txtCol}" text-anchor="end">${escapeXml(yTxt)}</text>`,

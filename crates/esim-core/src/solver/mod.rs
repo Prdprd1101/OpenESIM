@@ -3933,4 +3933,306 @@ void loop() {
             a_edges
         );
     }
+
+    #[test]
+    fn test_3ph_motors_current_probe_sign_matches_internal_ia() {
+        // [P0 V2.0.0]: Verify CurrentProbe in series with phase A matches internal `{id}.ia`
+        // (correlation > +0.99, passive sign convention: positive current flows INTO motor).
+        for motor_type in ["InductionMotor", "PMSM", "BLDC"] {
+            let circuit = CircuitFile {
+                schema_version: "1.0".into(),
+                simulation: SimulationConfig {
+                    dt_max: 100e-6,
+                    t_stop: 0.04,
+                    solver: "backward_euler".into(),
+                },
+                electrical: vec![
+                    ElectricalComponent {
+                        id: "VA".into(),
+                        comp_type: "ACSource".into(),
+                        nodes: vec!["va_src".into(), "gnd".into()],
+                        gate: None,
+                        params: [
+                            ("Vpk".into(), ParamValue::from(100.0)),
+                            ("freq".into(), ParamValue::from(50.0)),
+                            ("phase".into(), ParamValue::from(0.0)),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    },
+                    ElectricalComponent {
+                        id: "VB".into(),
+                        comp_type: "ACSource".into(),
+                        nodes: vec!["vb".into(), "gnd".into()],
+                        gate: None,
+                        params: [
+                            ("Vpk".into(), ParamValue::from(100.0)),
+                            ("freq".into(), ParamValue::from(50.0)),
+                            ("phase".into(), ParamValue::from(-120.0)),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    },
+                    ElectricalComponent {
+                        id: "VC".into(),
+                        comp_type: "ACSource".into(),
+                        nodes: vec!["vc".into(), "gnd".into()],
+                        gate: None,
+                        params: [
+                            ("Vpk".into(), ParamValue::from(100.0)),
+                            ("freq".into(), ParamValue::from(50.0)),
+                            ("phase".into(), ParamValue::from(120.0)),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    },
+                    ElectricalComponent {
+                        id: "Ma".into(),
+                        comp_type: "CurrentProbe".into(),
+                        nodes: vec!["va_src".into(), "va".into()],
+                        gate: None,
+                        params: BTreeMap::new(),
+                    },
+                    ElectricalComponent {
+                        id: "M1".into(),
+                        comp_type: motor_type.into(),
+                        nodes: vec!["va".into(), "vb".into(), "vc".into()],
+                        gate: None,
+                        params: BTreeMap::new(),
+                    },
+                    ElectricalComponent {
+                        id: "GND1".into(),
+                        comp_type: "Ground".into(),
+                        nodes: vec!["gnd".into()],
+                        gate: None,
+                        params: BTreeMap::new(),
+                    },
+                ],
+                controls: vec![],
+                mcu: vec![],
+                layout: Layout::default(),
+                probes: vec!["I(Ma)".into()],
+            };
+
+            let res = run_simulation(&circuit).unwrap();
+            let i_probe = &res.signals["Ma.i"];
+            let i_motor = &res.signals["M1.ia"];
+            assert_eq!(i_probe.len(), i_motor.len());
+
+            // Pearson correlation over t > 0
+            let n = (i_probe.len() - 1) as f64;
+            let mean_p = i_probe[1..].iter().map(|&x| x as f64).sum::<f64>() / n;
+            let mean_m = i_motor[1..].iter().map(|&x| x as f64).sum::<f64>() / n;
+            let mut cov = 0.0;
+            let mut var_p = 0.0;
+            let mut var_m = 0.0;
+            for (&p, &m) in i_probe[1..].iter().zip(i_motor[1..].iter()) {
+                let dp = p as f64 - mean_p;
+                let dm = m as f64 - mean_m;
+                cov += dp * dm;
+                var_p += dp * dp;
+                var_m += dm * dm;
+            }
+            let corr = cov / (var_p * var_m).sqrt();
+            assert!(
+                corr > 0.99,
+                "{}: Expected CurrentProbe I(Ma) vs M1.ia correlation > +0.99, got {:.5}",
+                motor_type,
+                corr
+            );
+        }
+    }
+
+    #[test]
+    fn test_vfd_rectifier_dc_link_induction_motor_stable() {
+        // [P0 V2.0.0]: Full VFD topology:
+        // AC 220Vrms (311Vpk, 50Hz) -> Full-Bridge Diode Rectifier + C_dc (2200uF) ->
+        // 3-Phase SPWM Inverter (f_sw = 2kHz) -> InductionMotor (50Hz, 2 pole pairs -> sync 1500 RPM).
+        // With the P0 MNA sign fix, V(dc_bus) must stay in ~270-315V (NEVER pump to 740-837V!)
+        // and the motor must spin up smoothly toward synchronous speed.
+        let mut electrical = vec![
+            ElectricalComponent {
+                id: "VAC".into(),
+                comp_type: "ACSource".into(),
+                nodes: vec!["ac_p".into(), "ac_n".into()],
+                gate: None,
+                params: [
+                    ("Vpk".into(), ParamValue::from(311.0)),
+                    ("freq".into(), ParamValue::from(50.0)),
+                ]
+                .into_iter()
+                .collect(),
+            },
+            // Small line impedance for realistic rectifier charging
+            ElectricalComponent {
+                id: "Rline".into(),
+                comp_type: "Resistor".into(),
+                nodes: vec!["ac_p".into(), "ac_p_in".into()],
+                gate: None,
+                params: [("r".into(), ParamValue::from(0.5))].into_iter().collect(),
+            },
+            // Full-Bridge Diode Rectifier
+            ElectricalComponent {
+                id: "D1".into(), comp_type: "IdealDiode".into(),
+                nodes: vec!["ac_p_in".into(), "dc_bus".into()], gate: None,
+                params: [("v_f".into(), ParamValue::from(0.7)), ("r_on".into(), ParamValue::from(0.05))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "D2".into(), comp_type: "IdealDiode".into(),
+                nodes: vec!["ac_n".into(), "dc_bus".into()], gate: None,
+                params: [("v_f".into(), ParamValue::from(0.7)), ("r_on".into(), ParamValue::from(0.05))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "D3".into(), comp_type: "IdealDiode".into(),
+                nodes: vec!["gnd".into(), "ac_p_in".into()], gate: None,
+                params: [("v_f".into(), ParamValue::from(0.7)), ("r_on".into(), ParamValue::from(0.05))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "D4".into(), comp_type: "IdealDiode".into(),
+                nodes: vec!["gnd".into(), "ac_n".into()], gate: None,
+                params: [("v_f".into(), ParamValue::from(0.7)), ("r_on".into(), ParamValue::from(0.05))].into_iter().collect(),
+            },
+            // DC-Link Capacitor pre-charged to 300V
+            ElectricalComponent {
+                id: "Cdc".into(), comp_type: "Capacitor".into(),
+                nodes: vec!["dc_bus".into(), "gnd".into()], gate: None,
+                params: [("c".into(), ParamValue::from(2200e-6)), ("v_init".into(), ParamValue::from(300.0))].into_iter().collect(),
+            },
+            // 3-Phase Inverter Bridge
+            ElectricalComponent {
+                id: "Sa_hi".into(), comp_type: "IdealSwitch".into(),
+                nodes: vec!["dc_bus".into(), "va".into()], gate: Some("ga_hi".into()),
+                params: [("r_on".into(), ParamValue::from(0.05)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "Sa_lo".into(), comp_type: "IdealSwitch".into(),
+                nodes: vec!["va".into(), "gnd".into()], gate: Some("ga_lo".into()),
+                params: [("r_on".into(), ParamValue::from(0.05)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "Sb_hi".into(), comp_type: "IdealSwitch".into(),
+                nodes: vec!["dc_bus".into(), "vb".into()], gate: Some("gb_hi".into()),
+                params: [("r_on".into(), ParamValue::from(0.05)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "Sb_lo".into(), comp_type: "IdealSwitch".into(),
+                nodes: vec!["vb".into(), "gnd".into()], gate: Some("gb_lo".into()),
+                params: [("r_on".into(), ParamValue::from(0.05)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "Sc_hi".into(), comp_type: "IdealSwitch".into(),
+                nodes: vec!["dc_bus".into(), "vc".into()], gate: Some("gc_hi".into()),
+                params: [("r_on".into(), ParamValue::from(0.05)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "Sc_lo".into(), comp_type: "IdealSwitch".into(),
+                nodes: vec!["vc".into(), "gnd".into()], gate: Some("gc_lo".into()),
+                params: [("r_on".into(), ParamValue::from(0.05)), ("r_off".into(), ParamValue::from(1e6))].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "IM1".into(), comp_type: "InductionMotor".into(),
+                nodes: vec!["va".into(), "vb".into(), "vc".into()], gate: None,
+                params: [
+                    ("rs".into(), ParamValue::from(1.2)),
+                    ("rr".into(), ParamValue::from(1.0)),
+                    ("ls".into(), ParamValue::from(0.12)),
+                    ("lr".into(), ParamValue::from(0.12)),
+                    ("lm".into(), ParamValue::from(0.112)),
+                    ("p".into(), ParamValue::from(2.0)),
+                    ("j".into(), ParamValue::from(0.005)),
+                    ("b".into(), ParamValue::from(0.001)),
+                    ("t_load".into(), ParamValue::from(0.2)),
+                ].into_iter().collect(),
+            },
+            ElectricalComponent {
+                id: "GND1".into(), comp_type: "Ground".into(),
+                nodes: vec!["gnd".into()], gate: None, params: BTreeMap::new(),
+            },
+        ];
+        // Add anti-parallel freewheeling diodes across each switch
+        for (idx, (hi_a, hi_k, lo_a, lo_k)) in [
+            ("va", "dc_bus", "gnd", "va"),
+            ("vb", "dc_bus", "gnd", "vb"),
+            ("vc", "dc_bus", "gnd", "vc"),
+        ].iter().enumerate() {
+            electrical.push(ElectricalComponent {
+                id: format!("Df_hi_{}", idx), comp_type: "IdealDiode".into(),
+                nodes: vec![(*hi_a).into(), (*hi_k).into()], gate: None,
+                params: [("v_f".into(), ParamValue::from(0.7)), ("r_on".into(), ParamValue::from(0.05))].into_iter().collect(),
+            });
+            electrical.push(ElectricalComponent {
+                id: format!("Df_lo_{}", idx), comp_type: "IdealDiode".into(),
+                nodes: vec![(*lo_a).into(), (*lo_k).into()], gate: None,
+                params: [("v_f".into(), ParamValue::from(0.7)), ("r_on".into(), ParamValue::from(0.05))].into_iter().collect(),
+            });
+        }
+
+        let controls = vec![
+            ControlBlockDef {
+                id: "SINA".into(), block_type: "SineSource".into(), inputs: vec![], out: "ma".into(),
+                params: [("v_amp".into(), ParamValue::from(0.85)), ("freq".into(), ParamValue::from(50.0)), ("phase".into(), ParamValue::from(0.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "SINB".into(), block_type: "SineSource".into(), inputs: vec![], out: "mb".into(),
+                params: [("v_amp".into(), ParamValue::from(0.85)), ("freq".into(), ParamValue::from(50.0)), ("phase".into(), ParamValue::from(-120.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "SINC".into(), block_type: "SineSource".into(), inputs: vec![], out: "mc".into(),
+                params: [("v_amp".into(), ParamValue::from(0.85)), ("freq".into(), ParamValue::from(50.0)), ("phase".into(), ParamValue::from(120.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "PA_HI".into(), block_type: "PWM".into(), inputs: vec!["ma".into()], out: "ga_hi".into(),
+                params: [("freq".into(), ParamValue::from(2000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(0.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "PA_LO".into(), block_type: "PWM".into(), inputs: vec!["ma".into()], out: "ga_lo".into(),
+                params: [("freq".into(), ParamValue::from(2000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(1.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "PB_HI".into(), block_type: "PWM".into(), inputs: vec!["mb".into()], out: "gb_hi".into(),
+                params: [("freq".into(), ParamValue::from(2000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(0.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "PB_LO".into(), block_type: "PWM".into(), inputs: vec!["mb".into()], out: "gb_lo".into(),
+                params: [("freq".into(), ParamValue::from(2000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(1.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "PC_HI".into(), block_type: "PWM".into(), inputs: vec!["mc".into()], out: "gc_hi".into(),
+                params: [("freq".into(), ParamValue::from(2000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(0.0))].into_iter().collect(),
+            },
+            ControlBlockDef {
+                id: "PC_LO".into(), block_type: "PWM".into(), inputs: vec!["mc".into()], out: "gc_lo".into(),
+                params: [("freq".into(), ParamValue::from(2000.0)), ("carrier_min".into(), ParamValue::from(-1.0)), ("carrier_max".into(), ParamValue::from(1.0)), ("invert".into(), ParamValue::from(1.0))].into_iter().collect(),
+            },
+        ];
+
+        let circuit = CircuitFile {
+            schema_version: "1.0".into(),
+            simulation: SimulationConfig {
+                dt_max: 25e-6,
+                t_stop: 0.15,
+                solver: "backward_euler".into(),
+            },
+            electrical,
+            controls,
+            mcu: vec![],
+            layout: Layout::default(),
+            probes: vec!["V(dc_bus)".into()],
+        };
+
+        let res = run_simulation(&circuit).unwrap();
+        let m_dc = compute_metrics_window(&res.time, &res.signals["dc_bus"], Some(0.05), Some(0.15));
+        let rpm_end = *res.signals["IM1.rpm"].last().unwrap() as f64;
+        assert!(
+            m_dc.avg >= 260.0 && m_dc.avg <= 315.0 && m_dc.max <= 325.0,
+            "VFD V(dc_bus) must stay in ~270-310V (no reverse pumping!): avg={:.1}V, max={:.1}V",
+            m_dc.avg,
+            m_dc.max
+        );
+        assert!(
+            rpm_end > 900.0 && rpm_end < 1550.0,
+            "VFD InductionMotor should spin smoothly toward 1500 RPM, got {:.1} RPM",
+            rpm_end
+        );
+    }
 }

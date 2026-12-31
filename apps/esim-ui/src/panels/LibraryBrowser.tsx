@@ -87,7 +87,6 @@ export const LibraryBrowser: React.FC<LibraryBrowserProps> = ({
                       onClick={() => onSelectElement(t)}
                     >
                       <span>{def.label}</span>
-                      <span className="tree-prefix">{def.prefix}</span>
                     </div>
                   );
                 })}

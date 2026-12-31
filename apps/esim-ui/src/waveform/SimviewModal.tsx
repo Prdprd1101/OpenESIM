@@ -17,6 +17,7 @@ import {
   drawSimviewBasePlot,
   drawSimviewOverlay,
   exportSimviewSvg,
+  formatEngUnit,
   formatFreqTick,
   PLOT_PAD_B,
   PLOT_PAD_L,
@@ -108,6 +109,8 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
   const [zoomDragNorm, setZoomDragNorm] = useState<ZoomDragBox | null>(null);
   const [x1Norm, setX1Norm] = useState(0.25);
   const [x2Norm, setX2Norm] = useState(0.72);
+  const [snapCursor, setSnapCursor] = useState<"x1" | "x2">("x1");
+  const [snapSignal, setSnapSignal] = useState<string>("");
   const [curvesModalOpen, setCurvesModalOpen] = useState(false);
   const [curvesModalScreenId, setCurvesModalScreenId] = useState<string | undefined>(undefined);
   const [yAxisModalOpen, setYAxisModalOpen] = useState(false);
@@ -641,6 +644,7 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           return {
             name,
             color: meta.color,
+            unit: meta.unit,
             x1: 0,
             x2: 0,
             dx: 0,
@@ -671,6 +675,7 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
         return {
           name,
           color: meta.color,
+          unit: meta.unit,
           x1,
           x2,
           dx,
@@ -686,6 +691,66 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
       }),
     [displayedSignals, signals, activeChunks, fftMap, windowMetrics, initialMetrics, x1Norm, x2Norm],
   );
+
+  const activeSnapSignal =
+    snapSignal && displayedSignals.includes(snapSignal)
+      ? snapSignal
+      : displayedSignals[0] ?? signals[0] ?? "";
+
+  const handleCursorSnap = async (modeKind: "absMax" | "absMin" | "relMax" | "relMin") => {
+    if (!activeSnapSignal || fftOn) return;
+    const viewStart = zoomRange?.tStart ?? 0;
+    const viewEnd = zoomRange?.tEnd ?? tStop;
+    const viewSpan = Math.max(1e-12, viewEnd - viewStart);
+    const isRel = modeKind === "relMax" || modeKind === "relMin";
+    const isMax = modeKind === "absMax" || modeKind === "relMax";
+    const tA = isRel ? viewStart + Math.min(x1Norm, x2Norm) * viewSpan : viewStart;
+    const tB = isRel ? viewStart + Math.max(x1Norm, x2Norm) * viewSpan : viewEnd;
+
+    let targetT: number | undefined;
+    try {
+      const m = await engine.getMetrics(runId, activeSnapSignal, tA, tB);
+      targetT = isMax ? m.tMax : m.tMin;
+    } catch {
+      // Fall back to chunk scan below
+    }
+
+    if (targetT === undefined || !Number.isFinite(targetT)) {
+      const ch = activeChunks[activeSnapSignal];
+      if (ch && ch.pointCount > 0) {
+        const isMinMax = ch.mode === "minmax" && ch.values.length >= ch.pointCount * 2;
+        let bestV = isMax ? -Infinity : Infinity;
+        let bestT = tA;
+        for (let i = 0; i < ch.pointCount; i++) {
+          const t = ch.time[i];
+          if (t < tA - 1e-12 || t > tB + 1e-12) continue;
+          const v = isMinMax ? (isMax ? ch.values[i * 2 + 1] : ch.values[i * 2]) : ch.values[i];
+          if ((isMax && v > bestV) || (!isMax && v < bestV)) {
+            bestV = v;
+            bestT = t;
+          }
+        }
+        if (Number.isFinite(bestV)) targetT = bestT;
+      }
+    }
+
+    if (targetT === undefined || !Number.isFinite(targetT)) return;
+    const norm = Math.max(0, Math.min(1, (targetT - viewStart) / viewSpan));
+    setCursorsOn(true);
+    setPanMode(false);
+    setZoomAxis("none");
+    if (snapCursor === "x1") setX1Norm(norm);
+    else setX2Norm(norm);
+    const labelMap = {
+      absMax: "Abs Max",
+      absMin: "Abs Min",
+      relMax: "Rel Max",
+      relMin: "Rel Min",
+    };
+    onStatus(
+      `Snapped ${snapCursor.toUpperCase()} to ${labelMap[modeKind]} of ${activeSnapSignal} @ ${(targetT * 1000).toFixed(4)}ms`,
+    );
+  };
 
   const fftMeasureRows = useMemo(() => {
     if (!fftOn) return [];
@@ -1064,6 +1129,63 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
           />
         )}
 
+        {!fftOn && displayedSignals.length > 0 && (
+          <div className="sv-snap-bar" id="sv-snap-bar">
+            <span className="sv-snap-label">Cursor Snap:</span>
+            <select
+              aria-label="Snap Cursor"
+              value={snapCursor}
+              onChange={(e) => setSnapCursor(e.target.value === "x2" ? "x2" : "x1")}
+            >
+              <option value="x1">X1</option>
+              <option value="x2">X2</option>
+            </select>
+            <select
+              aria-label="Snap Signal"
+              value={activeSnapSignal}
+              onChange={(e) => setSnapSignal(e.target.value)}
+            >
+              {displayedSignals.map((sig) => (
+                <option key={sig} value={sig}>
+                  {sig}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="sv-btn"
+              data-tooltip="Move selected cursor to Absolute Maximum in current view"
+              onClick={() => void handleCursorSnap("absMax")}
+            >
+              Abs Max
+            </button>
+            <button
+              type="button"
+              className="sv-btn"
+              data-tooltip="Move selected cursor to Absolute Minimum in current view"
+              onClick={() => void handleCursorSnap("absMin")}
+            >
+              Abs Min
+            </button>
+            <button
+              type="button"
+              className="sv-btn"
+              data-tooltip="Move selected cursor to Relative Maximum between X1 and X2"
+              onClick={() => void handleCursorSnap("relMax")}
+            >
+              Rel Max
+            </button>
+            <button
+              type="button"
+              className="sv-btn"
+              data-tooltip="Move selected cursor to Relative Minimum between X1 and X2"
+              onClick={() => void handleCursorSnap("relMin")}
+            >
+              Rel Min
+            </button>
+          </div>
+        )}
+
         <div id="sv-measure-bar">
           {fftOn ? (
             <table className="sv-table">
@@ -1130,12 +1252,12 @@ export const SimviewModal: React.FC<SimviewModalProps> = ({
                     <td>{row.x1.toFixed(3)}</td>
                     <td>{row.x2.toFixed(3)}</td>
                     <td>{row.dx.toFixed(3)}</td>
-                    <td>{row.y1.toFixed(3)}</td>
-                    <td>{row.y2.toFixed(3)}</td>
-                    <td>{row.dy.toFixed(3)}</td>
-                    <td>{row.avg.toFixed(3)}</td>
-                    <td>{row.rms.toFixed(3)}</td>
-                    <td>{row.ripple.toFixed(3)}</td>
+                    <td>{formatEngUnit(row.y1, row.unit)}</td>
+                    <td>{formatEngUnit(row.y2, row.unit)}</td>
+                    <td>{formatEngUnit(row.dy, row.unit)}</td>
+                    <td>{formatEngUnit(row.avg, row.unit)}</td>
+                    <td>{formatEngUnit(row.rms, row.unit)}</td>
+                    <td>{formatEngUnit(row.ripple, row.unit)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -1,10 +1,10 @@
 # OpenESIM
 
-[![Download Latest](https://img.shields.io/badge/Download-Windows%20v1.3.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
+[![Download Latest](https://img.shields.io/badge/Download-Windows%20v2.0.0-0078D4?style=for-the-badge&logo=windows)](https://github.com/Prdprd1101/OpenESIM/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20OR%20MIT-green?style=for-the-badge)](LICENSE)
 [![Rust Core](https://img.shields.io/badge/Core-Rust%20MNA%20%2B%20WASM-orange?style=for-the-badge&logo=rust)](crates/esim-core)
 
-**OpenESIM v1.3.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
+**OpenESIM v2.0.0** is a free, open-source, AI-native **Power Electronics, Motor Drives & Control System Simulator** powered by a fast headless Rust MNA solver — running natively on **Windows & macOS Desktop (Tauri v2)**, in the **Browser (WebAssembly)**, and headlessly via **CLI / Python / MCP Server**.
 
 > **⚠️ Legal Disclaimer & No Liability:** OpenESIM is early-stage open-source software provided **"AS IS"** without any warranty. It is intended for **education, learning, research, and prototyping only** — **NOT** for industrial, commercial, or safety-critical engineering designs. The authors and contributors accept **no legal liability** for any hardware damage, injury, financial loss, or design failure resulting from its use. See [Disclaimer & Limitation of Liability](#disclaimer--limitation-of-liability) below.
 
@@ -16,15 +16,15 @@
 
 | Package | Best For | How to Run |
 | :--- | :--- | :--- |
-| **`OpenESIM_1.3.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install, then launch **OpenESIM** from Start Menu |
-| **`OpenESIM_1.3.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
+| **`OpenESIM_2.0.0_x64-setup.exe`** *(Recommended)* | Most users | Double-click to install, then launch **OpenESIM** from Start Menu |
+| **`OpenESIM_2.0.0_x64_en-US.msi`** | Lab / IT deployment | Standard Windows MSI installer |
 | **`esim-desktop.exe`** *(Portable)* | No installation / USB | Extract portable folder and double-click `esim-desktop.exe` |
 
 ### First-Time Launch (Windows SmartScreen)
 Because OpenESIM is an unsigned open-source release, Windows may show *"Windows protected your PC"* on first launch: click **More info** → **Run anyway**.
 
 ### Download & First-Time Launch on macOS (Apple Silicon & Intel)
-Download `OpenESIM_1.3.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.3.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
+Download `OpenESIM_2.0.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_2.0.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
 1. **Right-click (or Control-click)** `OpenESIM.app` → **Open** → **Open**
 2. Or run in Terminal:
    ```bash
@@ -32,7 +32,7 @@ Download `OpenESIM_1.3.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.3.0
    ```
 
 ### 3-Step Quick Start
-1. **Launch OpenESIM** — open any built-in 1-Click Example from **File → Example**:
+1. **Launch OpenESIM** — open any built-in Example Circuit from the **Homepage** or **File → Example**:
    - **Buck Converter** (`24V → 12V`, `DutyRef → PWM`)
    - **Closed-Loop Buck (PI)** (`TR-BDF2`, `Vout = 12.0V`)
    - **3-Phase SPWM Inverter** (50 Hz / 5 kHz + FFT/THD)
@@ -43,18 +43,18 @@ Download `OpenESIM_1.3.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_1.3.0
 
 ---
 
-## What's New in v1.3.0
+## What's New in v2.0.0
 
-- **Power & Rotational Mechanical Level 2 Components:** Added `DCMotor`, `Battery` (live SOC), `PVPanel` (smooth MPPT I-V curve), optional `shaft` port on all 4 motors, plus `MechanicalLoad`, `Inertia`, `Gearbox`, `SpeedTorqueSensor`, and quadrature `Encoder` (`A`/`B`/`Z`).
-- **Multi-Tab Workspace + Single-Instance Desktop:** Open multiple circuits side-by-side in tabs (`+`), with `tauri-plugin-single-instance` ensuring only one Desktop window runs and routing double-clicked `.esim.json`/`.esim.res` files directly into new tabs.
-- **SIMVIEW FFT Cursors & Frequency Table:** Drag `X1`/`X2` cursors and `Zoom X` directly in FFT mode with live `F1 | F2 | dF | Mag1 | Mag2 | Fundamental | THD %` readouts.
-- **3-Group Examples (13 Circuits) & AI Authoring Guide:** Reorganized **File → Example** into `DC-DC (Converter)`, `AC-DC (Rectifier)`, and `DC-AC (Inverter)` (including `Inverter_3ph_dq_PI_R` and `Inverter_3ph_FOC_PMSM`), plus a comprehensive AI guide in [**docs/AI_CIRCUIT_GUIDE.md**](docs/AI_CIRCUIT_GUIDE.md).
-- **Compact Element Bar & QA Fixes (`V1.3-00`–`V1.3-07`):** Streamlined 14-button Element Bar, `ACSource Vpk` alias, `PWMGate` `invert` + `dead_time`, `Add` vs `Sum (Summer)` separation, and multi-output `ClarkePark`/`InvPark` auto-layout.
+- **Classic CAD (`V1.x.x`) Interface & 3-Section Homepage:** Crisp Light/Dark Classic CAD theme across workspace and Homepage, featuring **Start** (`New Blank Schematic`, `Open File`), **Recent Files** list (up to 10 files), and **Example Circuits** (`DC-DC`, `AC-DC`, `DC-AC`).
+- **SIMVIEW Cursor Snap (`Abs`/`Rel` Max/Min):** Snap `X1` or `X2` directly to raw-resolution **Abs Max**, **Abs Min**, **Rel Max**, or **Rel Min** on any selected signal via `SignalMetrics` (`tMin`/`tMax`).
+- **SIMVIEW Auto-Unit Engineering Formatter (`µV`–`MV`):** Automatic `1–999` engineering unit scaling (`nV`, `µV`, `mV`, `V`, `kV`, `MV` / `µA`, `mA`, `A`, `kA`) on Y-Axis ticks (Canvas + SVG export) and the measurement table.
+- **`[P0]` 3-Phase Motor MNA Current Sign Fix:** Corrected `InductionMotor`, `PMSM`, and `BLDC` phase current convention in `motors.rs` (Passive Sign Convention, `CurrentProbe` correlation > `+0.99`, stable VFD DC-link).
+- **Cleaned Example Schematics:** Fixed `buck_mcu_arduino` (bundled `dc_dc/firmware/buck_pid.cpp`), `Inverter_3ph_LCL_R`, and `Inverter_3ph_dq_PI_R` phase spacing.
 - Full history: see [**CHANGELOG.md**](CHANGELOG.md).
 
 ---
 
-## Key Features (v1.3.0)
+## Key Features (v2.0.0)
 
 - **Headless Rust MNA Solver (`crates/esim-core`):** Transient `TR-BDF2` / `Backward Euler`, Dynamic Bitset LU Matrix Cache, `t = 0` Operating Point IC, exact zero-crossing `EventQueue`, and 0 V Ammeter `CurrentProbe` + `DiffVoltageProbe`.
 - **Power Electronics, Motor Drives & Control:** DC/AC/`PulseVoltageSource`, R/L/C, MOSFET/IGBT/Diode with Electrical High-Z Gate, `Transformer`, `PMSM` / `InductionMotor` / `BLDC` ($dq0$), `PLL`, `ClarkePark`, `InvPark`, `PI`, `PWM`, and safe expression **`CustomBlock`**.

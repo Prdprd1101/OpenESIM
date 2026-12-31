@@ -2,6 +2,29 @@
 
 All notable changes to **OpenESIM** are documented in this file.
 
+## [2.0.0] - 2026-12-30
+
+Major **V2.0.0** release featuring the **Classic CAD (`V1.x.x`) Interface** with UI cleanup, a dedicated **3-Section Homepage** (`Start`, `Recent Files` up to 10 items, `Example Circuits`), **SIMVIEW Cursor Snap (`Abs`/`Rel` Max/Min)** + **Auto-Unit Engineering Formatter (`µV`–`MV`, `1–999`)**, and the critical **P0 3-Phase Motor Current Sign Fix** + V1.3 example cleanups.
+
+### Added
+- **Classic CAD Interface Polish & UI Cleanup (`apps/esim-ui`):**
+  - Preserved the crisp **Classic CAD (`V1.x.x`)** Light & Dark engineering themes across both the main workspace and Homepage.
+  - Removed redundant `(Click-to-Stamp)` tooltips and `tree-prefix` badges in the Library Browser for a cleaner workflow.
+- **3-Section Homepage & Recent Files (`apps/esim-ui/src/panels/HomePage.tsx`, `TabBar.tsx`):**
+  - Launches directly into a clean **Homepage** (instead of an empty `untitled` tab) organized into 3 sections: **Start** (`+ New Blank Schematic`, `Open File (.esim.json / .esim.res)`), **Recent Files** list (`localStorage`, up to 10 entries), and **Example Circuits** across `DC-DC`, `AC-DC`, and `DC-AC`.
+  - Added Home (`#btn-home`) button in the TabBar and `Window → Home` menu entry; closing the last tab returns smoothly to Homepage.
+- **SIMVIEW Cursor Snap (`Abs`/`Rel` Max/Min) & `µV` Auto-Unit Formatter (`crates/esim-core/src/metrics.rs`, `apps/esim-ui/src/waveform/`):**
+  - Added exact raw-resolution `tMin` and `tMax` timestamps to `SignalMetrics` (100% backward-compatible).
+  - Added `#sv-snap-bar` in SIMVIEW to snap `X1` or `X2` directly to **Abs Max**, **Abs Min** (visible window), **Rel Max**, or **Rel Min** (between `X1` and `X2`) on any selected signal.
+  - Added `formatEngUnit` auto-unit engineering formatter (`nV`, `µV`, `mV`, `V`, `kV`, `MV` / `µA`, `mA`, `A`, `kA`, keeping mantissas in `1–999`) across Y-Axis ticks (Canvas + SVG export) and the measurement table.
+
+### Fixed
+- **`[P0]` 3-Phase Motor MNA Current Convention (`crates/esim-core/src/components/motors.rs`):**
+  - Fixed inverted current injection sign in `stamp_star_delta_winding` for `InductionMotor`, `PMSM`, and `BLDC` so positive phase current follows the Passive Sign Convention (flowing into motor terminals, matching `CurrentProbe` with correlation > `+0.99` and stabilizing VFD DC-link bus voltage).
+- **V1.3.0 Example Schematics (`examples/` & `apps/esim-ui/public/examples/`):**
+  - Fixed `examples/dc_dc/buck_mcu_arduino.esim.json` (bundled `dc_dc/firmware/buck_pid.cpp`, aligned `D1`/`VP1`/`mcu1` label offset).
+  - Expanded vertical phase spacing in `examples/dc_ac/Inverter_3ph_LCL_R.esim.json` and `examples/dc_ac/Inverter_3ph_dq_PI_R.esim.json` to prevent overlapping phase wires and labels.
+
 ## [1.3.0] - 2026-12-29
 
 Major release adding **Power Electronics & Mechanical Level 2** components, **Multi-Tab + Single-Instance Desktop**, **SIMVIEW FFT Cursors & Frequency Table**, **3-Group Example Library (13 circuits)**, **`docs/AI_CIRCUIT_GUIDE.md`**, and complete QA fixes (`V1.3-00`–`V1.3-07`).

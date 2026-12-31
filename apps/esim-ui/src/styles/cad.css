@@ -1958,3 +1958,353 @@ body.dark-cad .cad-tooltip,
   min-width: 230px;
   z-index: 320;
 }
+
+/* =====================================================================
+   V2.0.0 CLASSIC CAD HOMEPAGE, HOME TAB & SIMVIEW CURSOR SNAP
+   ===================================================================== */
+.doc-tab-home {
+  padding: 0 9px;
+  gap: 5px;
+  font-weight: 600;
+}
+
+/* Classic Desktop CAD Homepage (3 Sections: Start, Recent Files, Example Circuits) */
+.hp-root {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--ui-bg);
+  padding: 14px 18px 24px;
+}
+
+.hp-container {
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hp-panel {
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border-dark);
+  display: flex;
+  flex-direction: column;
+}
+
+.hp-panel-bar {
+  height: 24px;
+  padding: 0 10px;
+  background: #1b4a8b;
+  color: #ffffff;
+  border-bottom: 1px solid var(--ui-border-dark);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+body.dark-cad .hp-panel-bar,
+.theme-dark .hp-panel-bar {
+  background: #203c60;
+  color: #e6e6eb;
+}
+
+.hp-panel-bar-meta {
+  font-weight: 400;
+  font-size: 10.5px;
+  opacity: 0.88;
+  font-family: Consolas, "Courier New", monospace;
+}
+
+.hp-start-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: var(--sheet-bg);
+}
+
+.hp-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hp-logo {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border: 1px solid var(--ui-border-dark);
+  background: #ffffff;
+}
+
+.hp-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ui-text);
+  line-height: 1.2;
+}
+
+.hp-ver {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: Consolas, "Courier New", monospace;
+  background: var(--ui-active);
+  color: var(--ui-active-border);
+  border: 1px solid var(--ui-active-border);
+  vertical-align: middle;
+}
+
+.hp-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+}
+
+.hp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hp-btn-primary {
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  background: #1b4a8b;
+  border: 1px solid #0f2f5c;
+  cursor: pointer;
+}
+
+.hp-btn-primary:hover {
+  background: #0055aa;
+}
+
+body.dark-cad .hp-btn-primary,
+.theme-dark .hp-btn-primary {
+  background: #2e4a6b;
+  border-color: #4da6ff;
+  color: #e6e6eb;
+}
+
+body.dark-cad .hp-btn-primary:hover,
+.theme-dark .hp-btn-primary:hover {
+  background: #3b5f8a;
+}
+
+.hp-btn-secondary {
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border-dark);
+  cursor: pointer;
+}
+
+.hp-btn-secondary:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+/* Section 2: Recent Files Vertical List (up to 10 files) */
+.hp-recent-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet-bg);
+}
+
+.hp-recent-head-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(180px, 1.8fr) 130px;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ui-text-muted);
+}
+
+.hp-recent-row {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(180px, 1.8fr) 130px;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 10px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  cursor: pointer;
+  font-size: 11.5px;
+}
+
+.hp-recent-row:last-child {
+  border-bottom: none;
+}
+
+.hp-recent-row:hover {
+  background: var(--ui-hover);
+}
+
+.hp-recent-name {
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-recent-path {
+  font-size: 10.5px;
+  color: var(--ui-text-muted);
+  font-family: Consolas, "Courier New", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-recent-time {
+  font-size: 10.5px;
+  color: var(--ui-text-muted);
+  font-family: Consolas, "Courier New", monospace;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hp-recent-empty {
+  padding: 14px 12px;
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+  background: var(--sheet-bg);
+}
+
+/* Section 3: Example Circuits (3 Classic CAD Category Tabs + Crisp Grid) */
+.hp-cat-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 5px 8px 0;
+  background: var(--ui-bg-alt);
+  border-bottom: 1px solid var(--ui-border-dark);
+}
+
+.hp-cat-tab {
+  padding: 4px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--ui-border);
+  border-bottom: none;
+  background: var(--ui-bg);
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.hp-cat-tab:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+
+.hp-cat-tab.active {
+  background: var(--sheet-bg);
+  color: var(--ui-text);
+  border-color: var(--ui-border-dark);
+  border-top: 2px solid var(--ui-active-border);
+  margin-bottom: -1px;
+  padding-bottom: 5px;
+}
+
+.hp-example-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 8px;
+  padding: 10px;
+  background: var(--sheet-bg);
+}
+
+.hp-example-card {
+  text-align: left;
+  padding: 8px 10px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border-dark);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hp-example-card:hover {
+  background: var(--ui-hover);
+  border-color: var(--ui-active-border);
+}
+
+.hp-example-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hp-example-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  background: var(--ui-active);
+  color: var(--ui-active-border);
+  border: 1px solid var(--ui-active-border);
+}
+
+.hp-example-file {
+  font-size: 10px;
+  font-family: Consolas, "Courier New", monospace;
+  color: var(--ui-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-example-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ui-text);
+}
+
+.hp-example-desc {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+  line-height: 1.35;
+}
+
+/* SIMVIEW Cursor Snap Sub-Bar (V2.0.0 — Classic CAD) */
+.sv-snap-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: var(--ui-bg-alt);
+  border-top: 1px solid var(--ui-border);
+  font-size: 11px;
+}
+
+.sv-snap-bar select {
+  height: 21px;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+.sv-snap-label {
+  font-weight: 600;
+  color: var(--ui-text-muted);
+}
