@@ -24,7 +24,7 @@
 Because OpenESIM is an unsigned open-source release, Windows may show *"Windows protected your PC"* on first launch: click **More info** → **Run anyway**.
 
 ### Download & First-Time Launch on macOS (Apple Silicon & Intel)
-Download `OpenESIM_2.0.0_aarch64.dmg` (Apple Silicon M1–M4) or `OpenESIM_2.0.0_x64.dmg` (Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
+Download `OpenESIM_2.0.0_universal.dmg` (Universal — Apple Silicon M1–M4 & Intel) from [**Releases**](https://github.com/Prdprd1101/OpenESIM/releases/latest), drag **OpenESIM.app** into **Applications**, and bypass macOS Gatekeeper on first launch using either method:
 1. **Right-click (or Control-click)** `OpenESIM.app` → **Open** → **Open**
 2. Or run in Terminal:
    ```bash
